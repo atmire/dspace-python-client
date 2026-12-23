@@ -1,8 +1,10 @@
 # Repository Wrapped
 
-A "Wrapped"-style year in review for a DSpace repository, as an Atmire-branded PDF. Like the
-year-end emails from music and fitness apps, it should make a repository manager (and every
-depositor) feel good about the year, and give them a few concrete things to do next year.
+A year in review for a DSpace repository, as an Atmire-branded PDF, in the style of the
+"Wrapped" summaries many apps send at the end of the year. It highlights what the repository
+and the people behind it achieved: new items, reviews, collections that grew and, where usage
+statistics are available, how far the work reached. It closes with a few concrete suggestions
+for the next year.
 
 It needs nothing but the DSpace REST API and a site administrator account: no Solr access,
 no shell on the server, nothing installed on the repository. It only **reads**: it creates,

@@ -589,7 +589,7 @@ def render_repository(r: RepositoryYear, *, notes: list[str]) -> str:
     label = f"{r.year} Wrapped · {r.name}"
     growth = growth_pct(r)
     share = full_text_share(r)
-    # Zero-valued cards are left out: "0 approvals" celebrates nothing.
+    # Zero-valued cards are left out: "0 approvals" tells the reader nothing.
     candidates = [
         (r.new_items, word(r.new_items, "new item"), f"+{growth:.1f}% growth" if growth else ""),
         (r.items_live, word(r.items_live, "item") + " live today", ""),
@@ -602,7 +602,7 @@ def render_repository(r: RepositoryYear, *, notes: list[str]) -> str:
         (r.collections_grown, word(r.collections_grown, "collection") + " grew", ""),
     ]
     cards = [stat(n, lab, sub) for n, lab, sub in candidates if n]
-    if share is not None and share >= 50:  # a headline card only when it flatters
+    if share is not None and share >= 50:  # a headline card only for a clear majority
         cards.append(stat(f"{share:.0f}%", "of new items have files"))
     page1 = (
         f'<section class="page">{strip(label, logo)}<h2>{r.year} in numbers</h2>'
