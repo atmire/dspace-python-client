@@ -63,6 +63,9 @@ class UserYear:
     usage_status: str | None = None  # available / not_installed / no_access / error
     usage_detail: str | None = None
     notes: list[str] = field(default_factory=list)
+    #: Person profiles (dspace.entity.type = Person): "left out" or "included", and how many.
+    person_profiles: str | None = None
+    person_profiles_total: int | None = None
 
 
 @dataclass
@@ -94,3 +97,6 @@ class RepositoryYear:
     usage_status: str | None = None  # available / not_installed / no_access / error
     usage_detail: str | None = None
     notes: list[str] = field(default_factory=list)
+    #: Person profiles (dspace.entity.type = Person): "left out" or "included", and how many.
+    person_profiles: str | None = None
+    person_profiles_total: int | None = None

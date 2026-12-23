@@ -38,9 +38,12 @@ Changed and Fixed under each date, following
     Atmire's Content and Usage Analysis module when it is installed (detected automatically).
     Without it, a page explains how much richer the report could have been: the standard REST
     statistics endpoints cannot be limited to a year.
-  - **Person profiles** (`entityType_keyword:Person`) are left out by default; asked, or
-    `--persons`.
-  - All report text is picked to match the shape of the data.
+  - **Person profiles** (`entityType_keyword:Person`) are left out by default; asked
+    ("Include them…?", Enter means no), or `--persons`. The report and its JSON say whether
+    they were included.
+  - All report text is picked to match the shape of the data. Long titles are shortened with
+    "…" (the full title is a click away), and a page that runs slightly long is scaled to fit
+    instead of spilling onto an almost empty extra page.
   - **REST only**, read-only, site administrator; no Solr access. DSpace 7.6 through 9.x.
   - **Safeguards for production servers**:
     - one request at a time, always at least 2 s apart and at most 20 per minute;
@@ -48,7 +51,8 @@ Changed and Fixed under each date, following
     - a hard stop after three 429/502/503/504 answers in a row;
     - the year is read once, in date ranges of at most 1,000 items (no deep paging), with a
       time estimate and a confirmation above 1,000 items;
-    - progress is saved for 24 hours, so a rerun continues where it stopped;
+    - every answer is saved for 24 hours (items, counts, lookups, usage tables), so a rerun
+      continues where it stopped and asks the server nothing twice;
     - automatic login renewal and retries of dropped connections.
 - **New `DSpaceClient` methods**: `find_eperson_by_email`, and `get_item_access_status`
   (DSpace 7.3+).

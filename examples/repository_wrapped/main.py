@@ -47,6 +47,7 @@ if __package__ in (None, ""):  # run as a plain script: make the package importa
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     __package__ = "examples.repository_wrapped"
 
+from .answers import SavedAnswers
 from .collect import Collector, ScanNotConfirmedError, explain, is_timeout
 from .polite import MIN_GAP, PoliteThrottle, ServerBusyError
 from .render import PdfPrinter, render_repository, render_user
@@ -273,6 +274,13 @@ async def server_root(client: DSpaceClient) -> dict:
     return data
 
 
+def record_persons(report: Any, collector: Collector) -> None:
+    """Say in the JSON whether Person profiles were part of the figures."""
+    if collector.persons_total:
+        report.person_profiles = "left out" if collector.exclude_persons else "included"
+        report.person_profiles_total = collector.persons_total
+
+
 def write_outputs(out_dir: Path, stem: str, html: str, data: Any) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     html_path = out_dir / f"{stem}.html"
@@ -341,6 +349,8 @@ async def run(args: argparse.Namespace) -> int:
         root = await server_root(client)
         ui_url = args.ui_url or str(root.get("dspaceUI") or args.url)
         repo_name = str(root.get("dspaceName") or urlsplit(args.url).netloc)
+        cache_dir = args.out / ".cache"
+        cache_stem = f"{slug(urlsplit(args.url).netloc)}-{args.year}"
         collector = Collector(
             client,
             year=args.year,
@@ -353,22 +363,22 @@ async def run(args: argparse.Namespace) -> int:
             confirm_above=args.confirm_above,
             assume_yes=args.yes,
             ask=ask if sys.stdin.isatty() else None,
-            cache_path=None
-            if args.fresh
-            else args.out / ".cache" / f"{slug(urlsplit(args.url).netloc)}-{args.year}-items.json",
+            cache_path=cache_dir / f"{cache_stem}-items.json",
+            answers=SavedAnswers(cache_dir / f"{cache_stem}-answers.jsonl", fresh=args.fresh),
+            fresh=args.fresh,
             scan_for_users=args.full_scan
             or (args.mode == "users-file" and len(read_emails(args.emails_file)) >= 3),
             keep_session=lambda force: refresh(auth, client, args.user, password, force),
             exclude_persons=args.persons != "include",
         )
-        persons = await collector.count_persons() if args.persons != "include" else 0
+        persons = await collector.count_persons()  # one count; also shown in the report
         if persons and args.persons is None and sys.stdin.isatty():
             answer = ask(
-                f"This repository has {persons:,} Person profiles. Leave them out of the counts "
+                f"This repository has {persons:,} Person profiles. Include them in the counts "
                 "and lists? (y/n)",
-                "y",
+                "n",
             )
-            collector.exclude_persons = not answer.lower().startswith("n")
+            collector.exclude_persons = not answer.strip().lower().startswith("y")
         if persons:
             console.print(
                 f"Person profiles ({persons:,}): "
@@ -385,6 +395,7 @@ async def run(args: argparse.Namespace) -> int:
             console.print(f"[bold]Wrapping {repo_name} for {args.year}…[/bold]")
             repo = await collector.repository_year(root, args.top)
             notes = collector.scan_notes()
+            record_persons(repo, collector)
             stem = f"{args.year}-wrapped-{host}"
             jobs.append(
                 (
@@ -398,13 +409,14 @@ async def run(args: argparse.Namespace) -> int:
             for n, email in enumerate(emails, 1):
                 await refresh(auth, client, args.user, password)
                 console.print(f"[bold][{n}/{len(emails)}] {email}[/bold]")
-                eperson = await client.find_eperson_by_email(email)
+                eperson = await collector.find_eperson(email)
                 if not eperson:
                     console.print("[yellow]  no account with this email; skipped[/yellow]")
                     summary.append({"email": email, "status": "no such account"})
                     continue
                 user = await collector.user_year(eperson)
                 notes = collector.scan_notes()
+                record_persons(user, collector)
                 stem = f"{args.year}-wrapped-{slug(email)}"
                 html_path = write_outputs(
                     args.out, stem, render_user(user, repo_name=repo_name, notes=notes), user
@@ -455,6 +467,8 @@ async def run(args: argparse.Namespace) -> int:
         if printer:
             await printer.__aexit__(None, None, None)
         s = throttle.stats
+        if collector is not None and collector.answers.describe():
+            console.print(collector.answers.describe())
         console.print(
             f"{s.requests} requests in {(datetime.now() - started).total_seconds():.0f}s, "
             f"{s.slept_seconds:.0f}s of it spent pacing; {s.load_signals} load signals "

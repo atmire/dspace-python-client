@@ -124,8 +124,8 @@ whole repository, one account, or a file of accounts), the email or the file, ho
 people to list in the hall of fame, and the password (never shown, never stored). After
 logging in it may ask two more things:
 
-- **"This repository has N Person profiles. Leave them out of the counts and lists?"**:
-  only when the repository uses entities. Enter means yes (see
+- **"This repository has N Person profiles. Include them in the counts and lists?"**:
+  only when the repository uses entities. Enter means no: they are left out (see
   [Person profiles](#person-profiles)).
 - **Read all of the year's items?**: only when the year has more than 1,000 new items. It
   shows an estimate of the time it will take, from how fast the server answered the first
@@ -221,7 +221,8 @@ default they are **left out**: of new and live items, growth, collections, topic
 authors, depositors, the "next year" suggestions, and the most viewed and most downloaded
 lists. Every other entity type (Publication, Dataset, Project, ...) is counted. The script
 asks when the repository has profiles; `--persons include` or `--persons exclude` answers
-in advance. The report's "About these numbers" says how many profiles were left out.
+in advance. The report's "About these numbers" says how many profiles were left out, or
+that they are included; the JSON file records the choice (`person_profiles`).
 
 The usage module cannot filter its totals by entity type, so **total views, views per month
 and visitor countries still include visits to profile pages**; the report says so too.
@@ -266,9 +267,15 @@ one shared throttle (`polite.py`), and the limits below cannot be switched off.
 - **No deep paging.** The year is read in date ranges of at most 1,000 items, split with
   cheap count queries: on some servers each page further into one long search result gets
   slower than the one before.
-- **Progress is saved.** Every item read is kept in `wrapped-reports/.cache/` for 24 hours. A
-  rerun (after Ctrl+C, a failure, or with other settings) reuses what fits and reads only
-  the rest; it says when saved progress does not fit. `--fresh` ignores it.
+- **Nothing is asked twice within 24 hours.** Every answer the server gives is saved in
+  `wrapped-reports/.cache/` for 24 hours: the year's items, and also every count, topic list,
+  account lookup, file detail, draft and task list and usage table. A rerun (after Ctrl+C, a
+  failure, to try another setting, or another user from the same server) asks the server only
+  for what it does not know yet, and says how many answers it reused. The year's items are
+  reused even with other settings; it says when saved progress does not fit. `--fresh`
+  ignores everything saved and asks again (and saves the new answers). Only logins, the
+  administrator check and the version check are never saved. For up to 24 hours a rerun
+  therefore shows drafts and review tasks as they were at the first run.
 - **It asks before a long read.** Above 1,000 new items (`--confirm-above`) it shows an
   estimate and asks first. Without a terminal, it stops instead of starting a long read,
   unless `--yes` is given.
@@ -333,7 +340,7 @@ Notes:
 | `--confirm-above` | 1000 | above this many new items in the year, estimate the time and ask before reading them all |
 | `--full-scan` | off | user reports: always read the whole year, for approval counts and the depositor ranking |
 | `--scan-limit` | 20000 | read at most this many of the year's new items |
-| `--fresh` | off | ignore saved progress and read everything again |
+| `--fresh` | off | ignore everything saved and ask the server again |
 | `--hint-limit` | 10 | max items listed per "next year" suggestion |
 | `--access-scan` | 500 | DSpace 7 only: how many items with files are checked one by one for embargoes (DSpace 8 and later count them with one search) |
 | `--usage-item-cap` | 1000 | user reports with CUA: usage is looked up for at most this many of the person's items |
@@ -399,6 +406,7 @@ DSpace 7 test copy before you trust its numbers there.
 |---|---|
 | `main.py` | CLI and prompts, login, modes, output files |
 | `collect.py` | REST data collection (discovery, provenance, workspace and workflow), the year read and saved progress |
+| `answers.py` | the 24-hour store of every other answer, so reruns ask the server nothing twice |
 | `cua.py` | year-scoped usage from Atmire CUA |
 | `polite.py` | the shared throttle and its hard limits |
 | `insights.py` | personalities, fun facts, next-year suggestions (pure functions) |

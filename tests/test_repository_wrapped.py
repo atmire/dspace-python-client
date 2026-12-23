@@ -20,6 +20,7 @@ if str(_EXAMPLES) not in sys.path:
 
 from repository_wrapped import cua as cua_mod
 from repository_wrapped import polite
+from repository_wrapped.answers import SavedAnswers
 from repository_wrapped.collect import (
     Collector,
     ScanNotConfirmedError,
@@ -50,7 +51,7 @@ from repository_wrapped.insights import (
 from repository_wrapped.main import default_year, read_emails, slug
 from repository_wrapped.model import ItemRef, RepositoryYear, Usage, UserYear
 from repository_wrapped.polite import PoliteThrottle, parse_retry_after
-from repository_wrapped.render import render_repository, render_user
+from repository_wrapped.render import link, render_repository, render_user, shorten
 
 from dspace_client.exceptions import DSpaceAPIError
 
@@ -755,6 +756,10 @@ async def test_a_rerun_reuses_the_date_ranges_already_read(tmp_path):
     again.assume_yes, again.cache_path = True, cache
     two = await again.year_scan()
     assert fake1.item_pages == 25 and fake2.item_pages == 0  # only count queries the second time
+    printed = " ".join(str(c.args[0]) for c in again.console.print.call_args_list if c.args)
+    assert "all 2,500 saved by an earlier run" in printed and "no requests are needed" in printed
+    first_said = " ".join(str(c.args[0]) for c in first.console.print.call_args_list if c.args)
+    assert "reading them takes about 25 requests" in first_said
     assert sorted(i.uuid for i in one.items) == sorted(i.uuid for i in two.items)
     assert {type(i.approvers) for i in two.items} == {set}
 
@@ -771,6 +776,8 @@ async def test_a_changed_range_is_read_again(tmp_path):
     scan = await again.year_scan()
     assert len(scan.items) == 2501
     assert 0 < fake.item_pages < 25  # only the range with the new item
+    printed = " ".join(str(c.args[0]) for c in again.console.print.call_args_list if c.args)
+    assert "saved by an earlier run" in printed and "reading the other" in printed
 
 
 @pytest.mark.asyncio
@@ -958,3 +965,130 @@ async def test_three_busy_answers_in_a_row_stop_the_run(monkeypatch):
         await client.get("https://repo.example/d")  # busy 2
         with pytest.raises(polite.ServerBusyError, match="3 times in a row"):
             await client.get("https://repo.example/e")  # busy 3: stop
+
+
+# --------------------------------------------------------------------- saved answers
+
+
+def _cached_collector(path, request, *, fresh=False, exclude_persons=True):
+    client = MagicMock()
+    client._request = AsyncMock(side_effect=request)
+    collector = Collector(
+        client,
+        year=2026,
+        ui_url="https://ui/",
+        console=MagicMock(),
+        answers=SavedAnswers(path, fresh=fresh),
+        exclude_persons=exclude_persons,
+    )
+    return collector, client
+
+
+@pytest.mark.asyncio
+async def test_a_rerun_asks_the_server_nothing_it_already_answered(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    first, client1 = _cached_collector(
+        path,
+        [
+            httpx.Response(200, json=_search_json([], total=42)),
+            httpx.Response(200, json={"_embedded": {"values": [{"label": "AI", "count": 7}]}}),
+            DSpaceAPIError("no such configuration", status_code=400),
+        ],
+    )
+    assert await first.count("*:*") == 42
+    assert await first.facet("subject", "*:*") == [("AI", 7)]
+    assert await first.search("*:*", configuration="supervision") is None
+    assert client1._request.call_count == 3
+
+    again, client2 = _cached_collector(path, [])
+    assert await again.count("*:*") == 42
+    assert await again.facet("subject", "*:*") == [("AI", 7)]
+    assert await again.search("*:*", configuration="supervision") is None  # saved error
+    client2._request.assert_not_called()
+    assert again.answers.reused == 3
+    assert "3 answers reused" in again.answers.describe()
+
+
+@pytest.mark.asyncio
+async def test_saved_answers_keep_person_choices_apart(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    without, _ = _cached_collector(path, [httpx.Response(200, json=_search_json([], total=5))])
+    assert await without.count("*:*") == 5
+    counted, client = _cached_collector(
+        path, [httpx.Response(200, json=_search_json([], total=9))], exclude_persons=False
+    )
+    assert await counted.count("*:*") == 9  # a different question, so asked again
+    assert client._request.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_saved_answers_expire_and_fresh_ignores_them(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    first, _ = _cached_collector(path, [httpx.Response(200, json=_search_json([], total=1))])
+    await first.count("*:*")
+    # --fresh: asked again, and the new answer replaces the old file
+    fresh, client = _cached_collector(
+        path, [httpx.Response(200, json=_search_json([], total=2))], fresh=True
+    )
+    assert await fresh.count("*:*") == 2
+    assert client._request.call_count == 1
+    # older than 24 hours: ignored
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    path.write_text("".join(json.dumps({**e, "t": e["t"] - 25 * 3600}) + "\n" for e in lines))
+    stale, client = _cached_collector(path, [httpx.Response(200, json=_search_json([], total=3))])
+    assert await stale.count("*:*") == 3
+    assert client._request.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_busy_and_login_errors_are_never_saved(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    first, _ = _cached_collector(path, [DSpaceAPIError("busy", status_code=503)])
+    with pytest.raises(DSpaceAPIError):
+        await first._send("discover/search/objects", {"query": "x"}, "search_items")
+    again, client = _cached_collector(path, [httpx.Response(200, json=_search_json([], total=4))])
+    assert await again.count("x") == 4
+    assert client._request.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_file_and_account_lookups_are_saved(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    first, client = _cached_collector(path, [])
+    client.get_bitstream = AsyncMock(return_value={"name": "paper.pdf"})
+    client.get_bitstream_item = AsyncMock(
+        return_value={"uuid": U1, "name": "A paper", "entityType": "Publication"}
+    )
+    client.find_eperson_by_email = AsyncMock(return_value={"uuid": U2, "email": "a@b.org"})
+    ref = await first.describe_file(U2, 12)
+    assert ref is not None and (ref.title, ref.note, ref.count) == ("A paper", "paper.pdf", 12)
+    assert (await first.find_eperson("A@b.org"))["uuid"] == U2
+
+    again, client2 = _cached_collector(path, [])
+    client2.get_bitstream = AsyncMock()
+    client2.get_bitstream_item = AsyncMock()
+    client2.find_eperson_by_email = AsyncMock()
+    ref = await again.describe_file(U2, 30)
+    assert ref is not None and (ref.title, ref.count) == ("A paper", 30)
+    assert (await again.find_eperson("a@b.org"))["uuid"] == U2
+    client2.get_bitstream.assert_not_called()
+    client2.find_eperson_by_email.assert_not_called()
+
+
+def test_scan_notes_say_when_person_profiles_are_included():
+    collector, _ = _collector([])
+    collector.persons_total = 64110
+    collector.exclude_persons = False
+    assert any("are included in the item counts" in n for n in collector.scan_notes())
+    collector.exclude_persons = True
+    assert any("are left out of the item counts" in n for n in collector.scan_notes())
+
+
+def test_long_titles_are_shortened_at_a_word_with_the_full_title_kept():
+    title = "Between Surveillance and Security: The Protection from Online Falsehoods and Manipulation Bill"
+    short = shorten(title, 55)
+    assert len(short) <= 55 and short.endswith("…") and not short.endswith(" …")
+    assert title.startswith(short[:-1])
+    assert shorten("Short title", 55) == "Short title"
+    html = link(ItemRef(U1, title, "https://ui/items/x"), 55)
+    assert f'title="{title}"' in html and short in html

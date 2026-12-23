@@ -40,6 +40,7 @@ from rich.console import Console
 from dspace_client import DSpaceClient
 from dspace_client.exceptions import DSpaceAPIError
 
+from .answers import SavedAnswers, answer_key
 from .cua import AVAILABLE, ERROR, Cua
 from .model import ItemRef, RepositoryYear, UserYear
 from .polite import MAX_PER_MINUTE, MIN_GAP
@@ -250,8 +251,15 @@ class Collector:
         cache_path: Path | None = None,
         keep_session: Callable[[bool], Awaitable[None]] | None = None,
         exclude_persons: bool = True,
+        answers: SavedAnswers | None = None,
+        fresh: bool = False,
     ) -> None:
         self.client = client
+        #: Every read of earlier runs (24 h), so a rerun only asks for what it lacks.
+        self.answers = answers if answers is not None else SavedAnswers(None)
+        #: --fresh: ignore saved progress (but save this run's, for the next one).
+        self.fresh = fresh
+        self._told_reuse = False
         #: Leave Person profiles (dspace.entity.type = Person) out of every item count.
         self.exclude_persons = exclude_persons
         self.persons_total: int | None = None  # Person profiles in the repository, when known
@@ -316,22 +324,48 @@ class Collector:
 
     async def describe_file(self, uuid: str, count: int) -> ItemRef | None:
         """The file's item and name; None for a file of a Person profile (when left out)."""
-        await self.fresh_session()
-        try:
-            bitstream = await self.client.get_bitstream(uuid)
-            item = await self.client.get_bitstream_item(uuid)
-        except DSpaceAPIError:
+        key = f"file:{uuid}"
+        if self.answers.has(key):
+            self._tell_reuse()
+            info = self.answers.get(key) or {}
+        else:
+            await self.fresh_session()
+            try:
+                bitstream = await self.client.get_bitstream(uuid)
+                item = await self.client.get_bitstream_item(uuid)
+                info = {
+                    "item": str(item.get("uuid", "")),
+                    "title": str(item.get("name") or "Untitled item"),
+                    "entity": item.get("entityType"),
+                    "file": str(bitstream.get("name") or "file"),
+                }
+            except DSpaceAPIError:
+                info = {"removed": True}
+            self.answers.put_value(key, info)
+        if info.get("removed"):
             return ItemRef(uuid=uuid, title="A file that has since been removed", count=count)
-        item_uuid = str(item.get("uuid", ""))
-        if self.exclude_persons and item.get("entityType") == "Person":
+        if self.exclude_persons and info.get("entity") == "Person":
             return None
+        item_uuid = str(info.get("item") or "")
         return ItemRef(
             uuid=item_uuid or uuid,
-            title=str(item.get("name") or "Untitled item"),
+            title=str(info.get("title") or "Untitled item"),
             url=self.item_url(item_uuid) if item_uuid else None,
             count=count,
-            note=str(bitstream.get("name") or "file"),
+            note=str(info.get("file") or "file"),
         )
+
+    async def find_eperson(self, email: str) -> dict | None:
+        """The account with this email (None if there is none), remembered for 24 h."""
+        key = f"eperson:{email.strip().lower()}"
+        if self.answers.has(key):
+            self._tell_reuse()
+            found: dict | None = self.answers.get(key)
+            return found
+        await self.fresh_session()
+        eperson = await self.client.find_eperson_by_email(email)
+        self.answers.put_value(key, eperson or None)
+        return eperson or None
 
     async def ids_and_titles(self, query: str, cap: int) -> tuple[dict[str, str], int]:
         """uuid -> title for up to ´´cap´´ matching items (newest first), and the total."""
@@ -355,7 +389,36 @@ class Collector:
     def item_url(self, uuid: str) -> str:
         return f"{self.ui_url}/items/{uuid}"
 
-    async def _send(self, endpoint: str, params: dict[str, Any], method_name: str) -> Any:
+    async def _send(
+        self, endpoint: str, params: dict[str, Any], method_name: str, *, cache: bool = True
+    ) -> Any:
+        """
+        One GET, answered from saved answers when an earlier run (within 24 h) asked the
+        same; otherwise sent, and its answer saved.
+        """
+        key = answer_key(endpoint, params)
+        if cache and self.answers.has(key):
+            self._tell_reuse()
+            return self.answers.get(key)  # raises the saved error, if that was the answer
+        try:
+            response = await self._fetch(endpoint, params, method_name)
+        except DSpaceAPIError as exc:
+            if cache:
+                self.answers.put_error(key, exc)
+            raise
+        if cache:
+            self.answers.put_response(key, response.status_code, response.text)
+        return response
+
+    def _tell_reuse(self) -> None:
+        if not self._told_reuse:
+            self._told_reuse = True
+            self.console.print(
+                "  Reusing answers saved by an earlier run (less than 24 hours ago); "
+                "use --fresh to ask the server again."
+            )
+
+    async def _fetch(self, endpoint: str, params: dict[str, Any], method_name: str) -> Any:
         """One GET; a dropped connection is retried after a pause (10, 30, 60 s)."""
         relogged = False
         for attempt, wait in enumerate((*RETRY_WAITS, None), 1):
@@ -381,11 +444,13 @@ class Collector:
                 await asyncio.sleep(wait)
         raise AssertionError("unreachable")
 
-    async def _get(self, endpoint: str, params: dict[str, Any]) -> dict | None:
+    async def _get(
+        self, endpoint: str, params: dict[str, Any], *, cache: bool = True
+    ) -> dict | None:
         """GET returning JSON; None when the server does not offer it (400/404/422)."""
         self.last_request = f"GET {endpoint} {params.get('query') or ''}".strip()
         try:
-            response = await self._send(endpoint, params, "search_items")
+            response = await self._send(endpoint, params, "search_items", cache=cache)
         except DSpaceAPIError as exc:
             if exc.status_code in NOT_AVAILABLE:
                 return None
@@ -405,6 +470,7 @@ class Collector:
         sort: str | None = "dc.date.accessioned,DESC",
         embed: tuple[str, ...] = (),
         dso_type: str | None = "ITEM",
+        cache: bool = True,
     ) -> tuple[list[dict], int] | None:
         """(indexable objects, total) of one discovery page; None if not available."""
         if dso_type == "ITEM" and configuration is None:
@@ -418,7 +484,7 @@ class Collector:
             params["dsoType"] = dso_type
         if embed:
             params["embed"] = list(embed)
-        data = await self._get("discover/search/objects", params)
+        data = await self._get("discover/search/objects", params, cache=cache)
         if data is None:
             return None
         result = (data.get("_embedded") or {}).get("searchResult") or {}
@@ -489,6 +555,7 @@ class Collector:
         embed: tuple[str, ...] = ("owningCollection",),
         label: str | None = None,
         after_first: Callable[[int, int, float, int], Awaitable[int]] | None = None,
+        cache: bool = True,
     ) -> tuple[list[ScannedItem], int]:
         """
         Page through matching items, newest first. Pages shrink (100, 50, 25, 5) when the
@@ -506,7 +573,9 @@ class Collector:
                 self.step = f"reading {label} (items {offset + 1:,} to {offset + size:,})"
             started = time.perf_counter()
             try:
-                found = await self.search(query, size=size, page=offset // size, embed=embed)
+                found = await self.search(
+                    query, size=size, page=offset // size, embed=embed, cache=cache
+                )
             except DSpaceAPIError as exc:
                 if not is_timeout(exc) or len(sizes) == 1:
                     raise
@@ -554,12 +623,7 @@ class Collector:
         """
         if self._scan is None:
             total = await self.count(self.in_year)
-            pages = -(-min(total, self.scan_limit) // PAGE)
-            self.console.print(
-                f"Reading the {total:,} items deposited in {self.year} (about {pages} "
-                f"requests, in date ranges of at most {WINDOW_MAX:,} items)…"
-            )
-            items = await self.read_year(total)
+            items = await self.read_year(total)  # says how much it can reuse and has to read
             self._scan = YearScan(items, total)
         return self._scan
 
@@ -597,7 +661,7 @@ class Collector:
         settings or other date ranges can still reuse it.
         """
         empty: dict[str, Any] = {"items": {}, "covered": [], "legacy": {}}
-        if self.cache_path is None or not self.cache_path.exists():
+        if self.fresh or self.cache_path is None or not self.cache_path.exists():
             return empty
         try:
             data = json.loads(self.cache_path.read_text(encoding="utf-8"))
@@ -671,17 +735,32 @@ class Collector:
         saved = len(cache["items"]) + sum(
             len(r.get("items") or []) for r in cache["legacy"].values()
         )
-        if reused:
+        # Only what is not saved yet costs requests (pages of PAGE items).
+        to_read = max(0, min(total, self.scan_limit) - reused)
+        requests = -(-to_read // PAGE)
+        head = f"The {total:,} items deposited in {self.year}: "
+        if reused and not to_read:
             self.console.print(
-                f"Reusing {reused:,} items read in an earlier run (less than {CACHE_HOURS} "
-                "hours ago); use --fresh to read everything again."
+                head + f"all {reused:,} saved by an earlier run (less than {CACHE_HOURS} hours "
+                "ago), so no requests are needed. Use --fresh to read them again."
             )
-        elif saved:
+        elif reused:
             self.console.print(
-                f"[yellow]Saved progress from an earlier run ({saved:,} items) does not fit "
-                "this run: the items changed since, or it was read with other settings (such "
-                "as Person profiles counted or left out). Reading everything.[/yellow]"
+                head + f"{reused:,} saved by an earlier run (less than {CACHE_HOURS} hours "
+                f"ago); reading the other {to_read:,} takes about {requests} "
+                f"request{'s' if requests != 1 else ''}."
             )
+        else:
+            self.console.print(
+                head + f"reading them takes about {requests} request{'s' if requests != 1 else ''}"
+                f", in date ranges of at most {WINDOW_MAX:,} items…"
+            )
+            if saved:
+                self.console.print(
+                    f"[yellow]Saved progress from an earlier run ({saved:,} items) does not "
+                    "fit this run: the items changed since, or it was read with other settings "
+                    "(such as Person profiles counted or left out).[/yellow]"
+                )
         must_ask = total - reused > self.confirm_above
         label = f"items deposited in {self.year}"
         last_print = time.perf_counter()
@@ -706,7 +785,11 @@ class Collector:
             started = time.perf_counter()
             room = cap - len(items)
             found, _ = await self.read_items(
-                accessioned_between(a, b), room, after_first=first_page
+                # The year's items have their own cache (below), not the saved answers.
+                accessioned_between(a, b),
+                room,
+                after_first=first_page,
+                cache=False,
             )
             items += found
             if len(found) >= n or len(found) < cap - (len(items) - len(found)):  # whole range
@@ -819,6 +902,11 @@ class Collector:
             if self.cua.status == AVAILABLE:
                 note += " Total views and downloads still include visits to profile pages."
             notes.append(note)
+        elif self.persons_total:
+            notes.append(
+                f"Person profiles ({self.persons_total:,}) are included in the item counts "
+                "and lists."
+            )
         if scan is None:
             return notes
         if scan.capped:
@@ -1108,8 +1196,7 @@ class Collector:
             score[email] += n
         self.step = "collecting the top users"
         for email, _ in ranked(score)[:top_n]:
-            await self.fresh_session()
-            eperson = await self.client.find_eperson_by_email(email)
+            eperson = await self.find_eperson(email)
             if not eperson:
                 continue  # account deleted or renamed since
             self.console.print(f"  top user: {email}")

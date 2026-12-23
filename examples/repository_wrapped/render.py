@@ -228,9 +228,27 @@ def stat(number: int | str, label: str, sub: str = "") -> str:
     return f'<div class="stat"><div class="n">{e(n)}</div><div class="l">{e(label)}</div>{sub_html}</div>'
 
 
-def link(ref: ItemRef) -> str:
-    title = e(ref.title)
-    return f'<a href="{e(ref.url)}">{title}</a>' if ref.url else title
+def shorten(text: str, limit: int | None) -> str:
+    """Cut a long title at a word boundary with an ellipsis, so it cannot push a page over."""
+    text = " ".join(text.split())
+    if limit is None or len(text) <= limit:
+        return text
+    cut = text[: limit - 1].rsplit(" ", 1)[0] if " " in text[: limit - 1] else text[: limit - 1]
+    return cut.rstrip(" ,.;:-–—(") + "…"
+
+
+#: Longest titles shown, in characters: about two lines in a half-width list or a card.
+#: The full title is one click away (titles link to the item) and in the tooltip.
+LIST_TITLE = 55
+CARD_TITLE = 80
+FILE_NAME = 60
+HINT_TITLE = 100  # one line of a full-width "make next year better" list
+
+
+def link(ref: ItemRef, limit: int | None = None) -> str:
+    title = e(shorten(ref.title, limit))
+    full = f' title="{e(ref.title)}"' if limit and len(ref.title) > limit else ""
+    return f'<a href="{e(ref.url)}"{full}>{title}</a>' if ref.url else title
 
 
 def top_list(refs: list[ItemRef], unit: str, *, note_as_sub: bool = False) -> str:
@@ -239,9 +257,9 @@ def top_list(refs: list[ItemRef], unit: str, *, note_as_sub: bool = False) -> st
         return '<p class="m">Nothing to show yet.</p>'
     rows = []
     for r in refs:
-        sub = f"<small>{e(r.note)}</small>" if (note_as_sub and r.note) else ""
+        sub = f"<small>{e(shorten(r.note, FILE_NAME))}</small>" if (note_as_sub and r.note) else ""
         rows.append(
-            f'<li><span class="t">{link(r)}{sub}</span><span class="c">{e(plural(r.count, unit))}</span></li>'
+            f'<li><span class="t">{link(r, LIST_TITLE)}{sub}</span><span class="c">{e(plural(r.count, unit))}</span></li>'
         )
     return f'<ol class="top">{"".join(rows)}</ol>'
 
@@ -336,15 +354,15 @@ def audience_page(label: str, logo: str, heading: str, usage: Usage, year: int, 
         top = usage.top_items[0]
         kicker = "Tied for most viewed" if tied(usage.top_items) else "Most viewed item"
         hero.append(
-            f'<div class="card"><div class="k">{kicker}</div><div class="t">{link(top)}</div>'
+            f'<div class="card"><div class="k">{kicker}</div><div class="t">{link(top, CARD_TITLE)}</div>'
             f'<div class="big">{e(plural(top.count, "view"))}</div></div>'
         )
     if usage.top_files:
         f = usage.top_files[0]
         kicker = "Tied for most downloaded" if tied(usage.top_files) else "Most downloaded file"
         hero.append(
-            f'<div class="card"><div class="k">{kicker}</div><div class="t">{link(f)}</div>'
-            f'<div class="m">{e(f.note or "")}</div>'
+            f'<div class="card"><div class="k">{kicker}</div><div class="t">{link(f, CARD_TITLE)}</div>'
+            f'<div class="m">{e(shorten(f.note or "", FILE_NAME))}</div>'
             f'<div class="big">{e(plural(f.count, "download"))}</div></div>'
         )
     lists = columns(
@@ -402,7 +420,7 @@ def hints_html(hints: list[Hint]) -> str:
     out = []
     for h in hints:
         items = "".join(
-            f"<li>{link(r)}{f' <small>· {e(r.note)}</small>' if r.note else ''}</li>"
+            f"<li>{link(r, HINT_TITLE)}{f' <small>· {e(r.note)}</small>' if r.note else ''}</li>"
             for r in h.items
         )
         more = f"<li><small>… and {fmt(h.more)} more</small></li>" if h.more else ""
@@ -708,6 +726,26 @@ def render_repository(r: RepositoryYear, *, notes: list[str]) -> str:
     return document(f"{r.year} Wrapped · {r.name}", body)
 
 
+#: Printable area of an A4 page with the @page margins above (180 x 265 mm), in CSS pixels.
+PRINT_WIDTH_PX = round(180 * 96 / 25.4)
+PRINT_HEIGHT_PX = round(265 * 96 / 25.4)
+
+#: A report page whose content is a little too tall (long titles, many rows) is scaled down
+#: just enough to stay on its own page, instead of spilling a line or two onto an almost
+#: empty extra page. At most to 80%; beyond that the page is left as it is.
+FIT_PAGES_JS = """
+(limit) => {
+  for (const s of document.querySelectorAll('section.page')) {
+    let zoom = 1;
+    while (s.getBoundingClientRect().height > limit * 0.98 && zoom > 0.8) {
+      zoom -= 0.02;
+      s.style.zoom = zoom;
+    }
+  }
+}
+"""
+
+
 class PdfPrinter:
     """One headless Chromium for all PDFs of a run."""
 
@@ -730,8 +768,12 @@ class PdfPrinter:
     async def print(self, html_path: Path, pdf_path: Path) -> None:
         page = await self._browser.new_page()
         try:
+            # Lay the page out at the printed width (A4 minus margins) to measure it.
+            await page.set_viewport_size({"width": PRINT_WIDTH_PX, "height": PRINT_HEIGHT_PX})
+            await page.emulate_media(media="print")
             await page.goto(html_path.resolve().as_uri(), wait_until="load")
             await page.evaluate("document.fonts.ready")
+            await page.evaluate(FIT_PAGES_JS, PRINT_HEIGHT_PX)
             await page.pdf(
                 path=str(pdf_path), format="A4", print_background=True, prefer_css_page_size=True
             )
