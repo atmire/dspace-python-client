@@ -2,31 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-There has been no tagged release since 0.1.0, so the unreleased changes are grouped by the
-date they were added to `main`, newest first.
+Changes are grouped by the date they reached `main` on GitHub, newest first, with Added,
+Changed and Fixed under each date, following
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Contents
 
-- [Unreleased](#unreleased)
-  - [2026-12-23: Repository Wrapped example](#2026-12-23-repository-wrapped-example)
-  - [2026-10-03: PDF accessibility audit example](#2026-10-03-pdf-accessibility-audit-example)
-  - [2026-09-13: Access load test example](#2026-09-13-access-load-test-example)
-  - [2026-06-04: DSpace 10 support](#2026-06-04-dspace-10-support)
-  - [2026-05-22: Licensing](#2026-05-22-licensing)
-  - [2026-05-21: Hardening and clean-up](#2026-05-21-hardening-and-clean-up)
-  - [2026-04-02: Atmire promo at session end only](#2026-04-02-atmire-promo-at-session-end-only)
-  - [2026-03-31: MegaSpace and MiniSpace](#2026-03-31-megaspace-and-minispace)
-  - [2026-03-20: Session refresh and auth diagnostics](#2026-03-20-session-refresh-and-auth-diagnostics)
-  - [2025-10-30: First version of the client](#2025-10-30-first-version-of-the-client)
-- [0.1.0](#010---2024-01-xx)
+- [2026-12-23: Repository Wrapped example](#2026-12-23-repository-wrapped-example)
+- [2026-10-03: PDF accessibility audit example](#2026-10-03-pdf-accessibility-audit-example)
+- [2026-09-13: Access load test example](#2026-09-13-access-load-test-example)
+- [2026-06-04: DSpace 10 support](#2026-06-04-dspace-10-support)
+- [2026-05-22: Licensing](#2026-05-22-licensing)
+- [2026-05-21: Hardening and clean-up](#2026-05-21-hardening-and-clean-up)
+- [2026-04-02: Atmire promo at session end only](#2026-04-02-atmire-promo-at-session-end-only)
+- [2026-03-31: MegaSpace and MiniSpace](#2026-03-31-megaspace-and-minispace)
+- [2026-03-20: Session refresh and auth diagnostics](#2026-03-20-session-refresh-and-auth-diagnostics)
+- [2025-10-30: First version of the client](#2025-10-30-first-version-of-the-client)
 
-## [Unreleased]
+## 2026-12-23: Repository Wrapped example
 
-### 2026-12-23: Repository Wrapped example
-
-#### Added
+### Added
 
 - **Repository Wrapped example** (`examples/repository_wrapped/`, new optional `wrapped`
   extra): a Spotify-Wrapped-style, Atmire-branded year in review, as a PDF plus a
@@ -64,14 +59,14 @@ date they were added to `main`, newest first.
 - **Clearer request errors**: a failed request names the request and the error type
   (`Request failed: GET <url>: ReadTimeout`) instead of an empty message for timeouts.
 
-#### Changed
+### Changed
 
 - **Console output**: throttle and session-refresh messages are no longer printed dim, for
   readability on dark terminals.
 
-### 2026-10-03: PDF accessibility audit example
+## 2026-10-03: PDF accessibility audit example
 
-#### Added
+### Added
 
 - **PDF accessibility audit example** (`examples/pdf_accessibility/`, new optional `a11y`
   extra): for ADA Title II / WCAG 2.1 AA work on PDF bitstreams; site administrator only.
@@ -116,9 +111,9 @@ date they were added to `main`, newest first.
 - **`docs/API_GOTCHAS.md`**: a JSON Patch `add` of a list to an empty metadata field
   stores only the first value; append with `/-` per value instead.
 
-### 2026-09-13: Access load test example
+## 2026-09-13: Access load test example
 
-#### Added
+### Added
 
 - **Access load test example** (`examples/access_load_test/`): simulate access/read traffic
   and find where a server degrades.
@@ -143,9 +138,9 @@ date they were added to `main`, newest first.
   scripts, the access load test) saw nothing. `--public-read` / `--restricted-read` skip
   the prompt; the choice is recorded in the diagnostics export and the run summary.
 
-### 2026-06-04: DSpace 10 support
+## 2026-06-04: DSpace 10 support
 
-#### Added
+### Added
 
 - **DSpace 10 support**: `10.0` in the supported-version registry
   (`dspace_client/versions.py`), mapped to the `dspace-10_x` RestContract branch, and
@@ -158,34 +153,34 @@ date they were added to `main`, newest first.
     `findEditAuthorized`/`findAddAuthorized`/`findByCustomURL` search methods); no
     endpoint the examples use changed.
 
-#### Changed
+### Changed
 
 - **RestContract branch mapping**: `9.0` now points to the stable `dspace-9_x` branch
   instead of `main`, which tracks DSpace 10 since its release. `bleeding-edge` still tracks
   `main`.
 
-#### Fixed
+### Fixed
 
 - **`dspace-docs fetch 8.0`**: `8.0` points to the `dspace-8_x` branch instead of the
   non-existent `dspace-8.0` ref (the RestContract repo renamed its 8.x branch), so fetching
   DSpace 8 docs works again.
 
-### 2026-05-22: Licensing
+## 2026-05-22: Licensing
 
-#### Added
+### Added
 
 - Atmire copyright notice in `LICENSE`; new `NOTICE` and `THIRD_PARTY_LICENSES.md` for
   attribution and dependency license tracking.
 
-### 2026-05-21: Hardening and clean-up
+## 2026-05-21: Hardening and clean-up
 
-#### Added
+### Added
 
 - **`managed_client`**: async context manager that authenticates and always closes the auth
   session in `finally`.
 - **`CONTRIBUTING.md`**: setup, test, lint and PR expectations.
 
-#### Changed
+### Changed
 
 - **Atmire promo**: opt-in only, via `show_atmire_promo=True`; `DSpaceAuthClient.close()`
   shows the thank-you panel only after a successful login.
@@ -202,7 +197,7 @@ date they were added to `main`, newest first.
 - **Tests**: added `test_docs.py` and `test_init.py`; expanded factory and docs fetcher
   coverage.
 
-#### Fixed
+### Fixed
 
 - **Adaptive concurrency**: `AdaptiveSemaphore` ramp-up releases pre-held permits;
   `BatchItemCreator` reuses the live adaptive semaphore; `should_ramp_down` computes
@@ -227,9 +222,9 @@ date they were added to `main`, newest first.
   opt-in `fetch_docs` and `show_atmire_promo` flags (the promo is no longer shown by
   default).
 
-### 2026-04-02: Atmire promo at session end only
+## 2026-04-02: Atmire promo at session end only
 
-#### Changed
+### Changed
 
 - **`dspace_client.promo`**: shown at session end only: one non-blocking Rich panel when
   `DSpaceAuthClient.close()` runs (thank-you line, rotating "Did you know", the Atmire
@@ -239,9 +234,9 @@ date they were added to `main`, newest first.
   - `show_atmire_promo_start` remains exported as a no-op for compatibility.
   - `DSPACE_CLIENT_DISABLE_ATMIRE_PROMO=1` disables all promo output.
 
-### 2026-03-31: MegaSpace and MiniSpace
+## 2026-03-31: MegaSpace and MiniSpace
 
-#### Added
+### Added
 
 - **`BatchItemCreator`** (`create_items_batch`): optional `on_metrics_sample` callback,
   invoked whenever batch progress metrics are printed (every 50 completed items and at the
@@ -260,28 +255,28 @@ date they were added to `main`, newest first.
   `--skip-version-check`; `connect_seed_client` accepts `courtesy_delay` and
   `slow_request_*` and passes them to `DSpaceClient`.
 
-#### Changed
+### Changed
 
 - **MegaSpace**: `--collections` must be at least 2 (argparse validation with a clear
   error); the full scenario assumes two collections (mega-metadata and mega-bitstreams).
 
-### 2026-03-20: Session refresh and auth diagnostics
+## 2026-03-20: Session refresh and auth diagnostics
 
-#### Added
+### Added
 
 - **`dspace_client.auth`**: failure-only structured logging (`WARNING`, optional `DEBUG`)
   for CSRF, JWT refresh, login and verify failures.
 - **Tests**: `test_link_author_orcid_normalize.py`; auth tests for `refresh_jwt`,
   `ensure_session` and the CSRF cookie fallback.
 
-#### Changed
+### Changed
 
 - **`docs/API_GOTCHAS.md`**: notes on session refresh behaviour and enabling auth
   diagnostics.
 - **`.gitignore`**: ignores `link_author_authorities_*.log` and
   `link_author_authorities_state.jsonl`.
 
-#### Fixed
+### Fixed
 
 - **Session refresh** (`DSpaceAuthClient`):
   - proactive refresh prefers a JWT refresh (`POST /authn/login` with
@@ -297,9 +292,11 @@ date they were added to `main`, newest first.
   vocabulary `entryID`, hyphenated and compact filters, then first-four-digit pagination;
   fetches the entry detail only when the list metadata lacks the ORCID.
 
-### 2025-10-30: First version of the client
+## 2025-10-30: First version of the client
 
-#### Features
+The core package, its documentation, examples and test suite.
+
+### Features
 
 - **DSpaceAuthClient**: complete authentication flow (CSRF, login, JWT)
 - **DSpaceClient**: main API client with version validation
@@ -308,7 +305,7 @@ date they were added to `main`, newest first.
 - **RestContractFetcher**: git-based documentation management
 - **VersionCompatibility**: multi-version compatibility checking
 
-#### API Coverage
+### API Coverage
 
 - Communities (create, delete)
 - Collections (create, delete)
@@ -320,23 +317,15 @@ date they were added to `main`, newest first.
 - Collection default groups (item read, bitstream read)
 - Statistics (view events)
 
-#### Documentation, examples and tests
+### Documentation, examples and tests
 
 - README with examples, quick start guide, API reference, error handling guide and version
   compatibility documentation
 - Basic usage, bulk import and advanced authentication examples
 - Unit tests for authentication and the core client, test fixtures, mock-based HTTP tests
 
-## [0.1.0] - 2024-01-XX
+### Technical details
 
-### Added
-- Initial development release
-- Core package structure
-- Basic functionality implementation
-- Documentation and examples
-- Test suite foundation
-
-### Technical Details
 - Python 3.11+ support
 - Async/await throughout
 - Type hints for better IDE support
