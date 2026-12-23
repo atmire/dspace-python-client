@@ -289,7 +289,9 @@ class DSpaceClient:
                 self._last_request_time = time.time()
                 return response
             except httpx.RequestError as e:
-                raise DSpaceAPIError(f"Request failed: {e}") from e
+                # str() of an httpx timeout is empty: always name the error and the request.
+                reason = f"{type(e).__name__}: {e}" if str(e).strip() else type(e).__name__
+                raise DSpaceAPIError(f"Request failed: {method} {url}: {reason}") from e
             finally:
                 duration = time.perf_counter() - request_start
                 if duration >= self.slow_request_threshold_seconds:
@@ -1801,6 +1803,43 @@ class DSpaceClient:
     async def get_eperson(self, uuid: str) -> dict:
         """Get EPerson details by UUID."""
         response = await self._request("GET", f"eperson/epersons/{uuid}", method_name="get_eperson")
+        result: dict = response.json()
+        return result
+
+    async def find_eperson_by_email(self, email: str) -> dict | None:
+        """
+        Find an EPerson by email address (GET eperson/epersons/search/byEmail).
+
+        Returns ``None`` when no account has that address. Needs an administrator, or the
+        address of the logged-in user.
+        """
+        try:
+            response = await self._request(
+                "GET",
+                "eperson/epersons/search/byEmail",
+                params={"email": email},
+                method_name="find_eperson_by_email",
+            )
+        except DSpaceAPIError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+        if response.status_code == 204 or not response.content:
+            return None
+        result: dict = response.json()
+        return result
+
+    async def get_item_access_status(self, uuid: str) -> dict:
+        """
+        Get an item's access status (GET core/items/{uuid}/accessStatus, DSpace 7.3+).
+
+        ``status`` is one of ``open.access``, ``embargo``, ``metadata.only``,
+        ``restricted`` or ``unknown``; ``embargoDate`` (YYYY-MM-DD) is set for embargoes on
+        versions that report it.
+        """
+        response = await self._request(
+            "GET", f"core/items/{uuid}/accessStatus", method_name="get_item_access_status"
+        )
         result: dict = response.json()
         return result
 

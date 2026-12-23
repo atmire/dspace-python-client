@@ -76,7 +76,13 @@ class DSpaceAuthClient:
         See API_GOTCHAS.md for details.
         """
         if self.client is None:
-            self.client = httpx.AsyncClient(timeout=self.timeout, follow_redirects=True)
+            # Drop idle connections after 2 s: many servers close them after about 5 s, and
+            # reusing one just as the server closes it fails with "Server disconnected".
+            self.client = httpx.AsyncClient(
+                timeout=self.timeout,
+                follow_redirects=True,
+                limits=httpx.Limits(keepalive_expiry=2.0),
+            )
 
     def _csrf_token_from_cookie_jar(self) -> str | None:
         """Read CSRF value from jar when proxies strip DSPACE-XSRF-TOKEN header."""
@@ -441,8 +447,8 @@ class DSpaceAuthClient:
         age = now - self._last_auth_time
         if age >= self.max_session_age_seconds:
             console.print(
-                f"[dim]Refreshing DSpace session (age {int(age)}s ≥ "
-                f"max {int(self.max_session_age_seconds)}s)[/dim]"
+                f"Refreshing DSpace session (age {int(age)}s ≥ "
+                f"max {int(self.max_session_age_seconds)}s)"
             )
             if self.csrf_token:
                 try:

@@ -43,6 +43,20 @@ PyMuPDF is AGPL-3.0, which is compatible with this project's GPL-3.0-or-later
 used by a script an administrator runs locally; anyone who offers that code to
 others over a network should check the AGPL's terms.
 
+### `wrapped` extra (examples/repository_wrapped)
+
+| Package | License | URL |
+|---------|---------|-----|
+| playwright | Apache-2.0 | https://github.com/microsoft/playwright-python |
+| Chromium (downloaded by `playwright install chromium`) | BSD-3-Clause and others | https://www.chromium.org/ |
+
+Bundled with the example in `examples/repository_wrapped/assets/`:
+
+| Asset | License | Source |
+|-------|---------|--------|
+| Fira Sans (Light, Regular, SemiBold, Bold) | SIL Open Font License 1.1 (`assets/fonts/OFL.txt`) | https://github.com/mozilla/Fira |
+| Atmire logo (`atmire-logo.png`) | Atmire trademark, © Atmire NV; not covered by the GPL | https://www.atmire.com |
+
 ### `a11y-ocr` extra (OCR remediation track)
 
 | Package | License | URL |

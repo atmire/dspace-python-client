@@ -50,6 +50,11 @@ examples = [
 loadtest = [
     "playwright>=1.44",
 ]
+# Repository Wrapped example (examples/repository_wrapped): prints the year-in-review HTML to
+# PDF with headless Chromium. Run `playwright install chromium` once after installing.
+wrapped = [
+    "playwright>=1.44",
+]
 # PDF accessibility audit example (examples/pdf_accessibility). outloud is Apache-2.0;
 # it depends on PyMuPDF, which is AGPL-3.0 (compatible with this project's GPL-3.0).
 # Pinned below 0.3: outloud is young and its rule ids and output may still change.

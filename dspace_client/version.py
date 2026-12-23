@@ -106,6 +106,8 @@ class VersionCompatibility:
         "get_vocabulary_entries": ["7.0+"],
         "get_vocabulary_entry_detail": ["7.0+"],
         "get_eperson": ["7.0+"],
+        "find_eperson_by_email": ["7.0+"],
+        "get_item_access_status": ["7.3+"],
         "get_bitstream": ["7.0+"],
         "get_bitstream_item": ["7.0+"],
         "download_bitstream": ["7.0+"],

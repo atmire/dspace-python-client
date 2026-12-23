@@ -248,3 +248,43 @@ async def test_anonymous_can_download_sends_no_credentials(authorizations, expec
     assert "authorization" not in request.headers
     assert request.url.params["feature"] == "canDownload"
     assert "eperson" not in request.url.params
+
+
+@pytest.mark.asyncio
+async def test_find_eperson_by_email(mock_dspace_client):
+    mock_dspace_client._request = AsyncMock(return_value=_response({"uuid": "ep-1"}))
+    mock_dspace_client._request.return_value.content = b"{}"
+    assert await mock_dspace_client.find_eperson_by_email("a@b.org") == {"uuid": "ep-1"}
+    mock_dspace_client._request.assert_called_once_with(
+        "GET",
+        "eperson/epersons/search/byEmail",
+        params={"email": "a@b.org"},
+        method_name="find_eperson_by_email",
+    )
+
+
+@pytest.mark.asyncio
+async def test_find_eperson_by_email_none_when_absent(mock_dspace_client):
+    mock_dspace_client._request = AsyncMock(return_value=_response(None, status_code=204))
+    assert await mock_dspace_client.find_eperson_by_email("nobody@b.org") is None
+    mock_dspace_client._request = AsyncMock(side_effect=DSpaceAPIError("x", status_code=404))
+    assert await mock_dspace_client.find_eperson_by_email("nobody@b.org") is None
+
+
+@pytest.mark.asyncio
+async def test_get_item_access_status(mock_dspace_client):
+    payload = {"status": "embargo", "embargoDate": "2027-01-01"}
+    mock_dspace_client._request = AsyncMock(return_value=_response(payload))
+    assert await mock_dspace_client.get_item_access_status("i-1") == payload
+    mock_dspace_client._request.assert_called_once_with(
+        "GET", "core/items/i-1/accessStatus", method_name="get_item_access_status"
+    )
+
+
+def test_access_status_needs_dspace_7_3():
+    from dspace_client.exceptions import VersionIncompatibilityError
+    from dspace_client.version import VersionCompatibility
+
+    VersionCompatibility(["7.6", "9.0"]).validate_before_call("get_item_access_status", "x", "GET")
+    with pytest.raises(VersionIncompatibilityError):
+        VersionCompatibility(["7.2"]).validate_before_call("get_item_access_status", "x", "GET")

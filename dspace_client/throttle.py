@@ -113,9 +113,7 @@ class ThrottleController:
             )
             reason = "saw 429/5xx" if had_429_or_5xx else f"high p95 latency={p95_latency:.2f}s"
             if new_delay > old_delay * 1.01:
-                console.print(
-                    f"[dim]Adaptive throttle: slowing down to {new_delay:.2f}s ({reason}).[/dim]"
-                )
+                console.print(f"Adaptive throttle: slowing down to {new_delay:.2f}s ({reason}).")
         # Speed up cautiously when latency is very good and no load signals
         elif (
             not had_429_or_5xx
@@ -128,8 +126,8 @@ class ThrottleController:
             )
             if new_delay < old_delay * 0.99:
                 console.print(
-                    f"[dim]Adaptive throttle: speeding up to {new_delay:.2f}s "
-                    f"(p95 latency={p95_latency:.2f}s).[/dim]"
+                    f"Adaptive throttle: speeding up to {new_delay:.2f}s "
+                    f"(p95 latency={p95_latency:.2f}s)."
                 )
 
         self.current_delay = max(self.config.min_delay, min(self.config.max_delay, new_delay))
