@@ -230,7 +230,7 @@ class Cua:
     # ------------------------------------------------------------------ one person
 
     async def items(
-        self, item_ids: list[str], titles: dict[str, str], top: int = 3
+        self, item_ids: list[str], titles: dict[str, str], top: int = 4
     ) -> Usage | None:
         """Views and downloads in the year of the given items (a person's deposits)."""
         if self.status != AVAILABLE:

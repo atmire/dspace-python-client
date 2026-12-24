@@ -59,8 +59,10 @@ MIN_WINDOW = timedelta(seconds=1)
 RETRY_WAITS = (2, 10, 30, 60)
 #: Items read in an earlier run are reused for this long (a rerun after a failure).
 CACHE_HOURS = 24
-#: Never read more than this many of one user's new items in full.
-USER_ITEM_CAP = 2000
+#: Usage look-ups per 100 items of a person (2 tables, ID_CHUNK = 50 ids per request).
+USAGE_REQUESTS_PER_PAGE = 4
+#: Start of "all time" for date ranges over a person's items.
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 SUBMITTED = re.compile(
     r"Submitted by (?P<name>.+?) \((?P<email>[^()\s]+@[^()\s]+)\) on (?P<date>\d{4}-\d{2}-\d{2})"
 )
@@ -242,7 +244,7 @@ class Collector:
         list_limit: int = 10,
         access_scan: int = 500,
         scan_limit: int = 20_000,
-        usage_item_cap: int = 1000,
+        usage_item_cap: int | None = None,
         scan_for_users: bool = False,
         user_scan_limit: int = 3000,
         confirm_above: int = 1000,
@@ -366,23 +368,6 @@ class Collector:
         eperson = await self.client.find_eperson_by_email(email)
         self.answers.put_value(key, eperson or None)
         return eperson or None
-
-    async def ids_and_titles(self, query: str, cap: int) -> tuple[dict[str, str], int]:
-        """uuid -> title for up to ´´cap´´ matching items (newest first), and the total."""
-        out: dict[str, str] = {}
-        total = 0
-        page = 0
-        while len(out) < cap:
-            found = await self.search(query, size=PAGE, page=page)
-            if not found:
-                break
-            objects, total = found
-            for o in objects:
-                out[str(o.get("uuid", ""))] = str(o.get("name") or "Untitled")
-            if not objects or len(out) >= total:
-                break
-            page += 1
-        return dict(list(out.items())[:cap]), total
 
     # ------------------------------------------------------------------ REST helpers
 
@@ -627,13 +612,20 @@ class Collector:
             self._scan = YearScan(items, total)
         return self._scan
 
-    async def date_ranges(self, total: int) -> list[tuple[datetime, datetime, int]]:
+    async def date_ranges(
+        self,
+        total: int,
+        extra: str = "",
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> list[tuple[datetime, datetime, int]]:
         """
-        Split the year into date ranges of at most WINDOW_MAX items, newest first, using
-        cheap count queries (no item is read twice, no page goes deep).
+        Split the year (or [start, end)) into date ranges of at most WINDOW_MAX items, newest
+        first, using cheap count queries (no item is read twice, no page goes deep).
+        ``extra`` narrows every count (e.g. " AND submitter_authority:...").
         """
-        start = datetime(self.year, 1, 1, tzinfo=UTC)
-        end = datetime(self.year + 1, 1, 1, tzinfo=UTC)
+        start = start or datetime(self.year, 1, 1, tzinfo=UTC)
+        end = end or datetime(self.year + 1, 1, 1, tzinfo=UTC)
         out: list[tuple[datetime, datetime, int]] = []
         todo = [(start, end, total)]  # a stack: the newest range is popped first
         while todo:
@@ -645,11 +637,11 @@ class Collector:
                 continue
             mid = a + (b - a) / 2
             mid = mid.replace(microsecond=0)
-            self.step = f"splitting the year into date ranges ({a:%d %b} to {b:%d %b})"
-            older = await self.count(accessioned_between(a, mid))
+            self.step = f"splitting into date ranges ({a:%d %b %Y} to {b:%d %b %Y})"
+            older = await self.count(accessioned_between(a, mid) + extra)
             # Count the newer half too: an item can have several accession dates, so
             # n - older is not always right.
-            newer = await self.count(accessioned_between(mid, b))
+            newer = await self.count(accessioned_between(mid, b) + extra)
             todo += [(a, mid, older), (mid, b, newer)]
         return out
 
@@ -692,13 +684,8 @@ class Collector:
         tmp.write_text(json.dumps(payload), encoding="utf-8")
         tmp.replace(self.cache_path)
 
-    def _from_cache(
-        self, cache: dict[str, Any], a: datetime, b: datetime, n: int
-    ) -> list[ScannedItem] | None:
-        """The items of [a, b) from saved progress, if it covers that range completely."""
-        legacy = cache["legacy"].get(f"{a:%Y-%m-%dT%H:%M:%S}|{b:%Y-%m-%dT%H:%M:%S}")
-        if legacy and legacy.get("n") == n:
-            return [item_from_json(d) for d in legacy["items"]]
+    def _covered_until(self, cache: dict[str, Any], a: datetime) -> datetime:
+        """How far from ``a`` the saved progress covers the year without a gap."""
         # Reads that left Person profiles out cannot stand in for a run that counts them.
         spans = sorted(
             (parse_stamp(c["start"]), parse_stamp(c["end"]))
@@ -710,7 +697,24 @@ class Collector:
             if start is None or end is None or start > reach:
                 continue
             reach = max(reach, end)
-        if reach < b:
+        return reach
+
+    def saved_year_complete(self) -> bool:
+        """Did an earlier run (within CACHE_HOURS) read the whole year? Then reusing it is free."""
+        cache = self._load_cache()
+        if not cache["covered"]:
+            return False
+        start = datetime(self.year, 1, 1, tzinfo=UTC)
+        return self._covered_until(cache, start) >= datetime(self.year + 1, 1, 1, tzinfo=UTC)
+
+    def _from_cache(
+        self, cache: dict[str, Any], a: datetime, b: datetime, n: int
+    ) -> list[ScannedItem] | None:
+        """The items of [a, b) from saved progress, if it covers that range completely."""
+        legacy = cache["legacy"].get(f"{a:%Y-%m-%dT%H:%M:%S}|{b:%Y-%m-%dT%H:%M:%S}")
+        if legacy and legacy.get("n") == n:
+            return [item_from_json(d) for d in legacy["items"]]
+        if self._covered_until(cache, a) < b:
             return None
         found = []
         for data in cache["items"].values():
@@ -819,6 +823,17 @@ class Collector:
                     f"(back to {a:%d %b}; the last {len(found)} took "
                     f"{now - started:.1f}s)"
                 )
+        if cap >= total and ranges:
+            # Read in full: mark the whole year, empty stretches included, as covered, so a
+            # later run can tell the saved year is complete.
+            cache["covered"].append(
+                {
+                    "start": f"{datetime(self.year, 1, 1, tzinfo=UTC):%Y-%m-%dT%H:%M:%SZ}",
+                    "end": f"{datetime(self.year + 1, 1, 1, tzinfo=UTC):%Y-%m-%dT%H:%M:%SZ}",
+                    "persons": not self.exclude_persons,
+                }
+            )
+            self._save_cache(cache)
         seen: set[str] = set()
         unique = [i for i in items if not (i.uuid in seen or seen.add(i.uuid))]
         return unique[:cap]
@@ -830,30 +845,59 @@ class Collector:
         After the first page of a big year: estimate the time at this server's pace and ask
         before going on. Returns how many items to read in all.
         """
-        target = min(total, self.scan_limit)
-        requests = -(-(target - read) // size)
+        return await self.confirm_read(
+            read,
+            total,
+            took,
+            size,
+            timed=timed,
+            limit=self.scan_limit,
+            headline=f"{total:,} items were deposited in {self.year}.",
+            purpose="This full read is what gives approvals, the hall of fame and the busiest "
+            "collections.",
+            refuse=f"{total:,} items in {self.year} need a confirmation, and there is no terminal "
+            "to answer. Run again with --yes, or limit the read with --scan-limit.",
+        )
+
+    async def confirm_read(
+        self,
+        read: int,
+        total: int,
+        took: float,
+        size: int,
+        *,
+        headline: str,
+        purpose: str,
+        refuse: str,
+        limit: int | None = None,
+        timed: int | None = None,
+        extra_per_page: int = 0,
+    ) -> int:
+        """
+        After the first page of a long read: estimate the time at this server's pace and ask
+        before going on. Returns how many items to read in all. extra_per_page: further
+        requests each page of items brings (usage look-ups).
+        """
+        limit = total if limit is None else limit
+        target = min(total, limit)
+        requests = -(-(target - read) // size) * (1 + extra_per_page)
         low = requests * max(took + MIN_GAP, 60 / MAX_PER_MINUTE) / 60
         estimate = (
             f"about {requests:,} more requests; at this server's pace (the first "
             f"{timed or size} items took {took:.1f}s) roughly {max(low, 1):.0f} to {max(low * 2, 2):.0f} minutes"
         )
         self.console.print(
-            f"[bold yellow]{total:,} items were deposited in {self.year}. Reading them all "
-            f"means {estimate}.[/bold yellow]\n"
-            "This full read is what gives approvals, the hall of fame and the busiest "
-            "collections. Everything is read-only and paced, but it keeps the server busy.\n"
+            f"[bold yellow]{headline} Reading them all means {estimate}.[/bold yellow]\n"
+            f"{purpose} Everything is read-only and paced, but it keeps the server busy.\n"
             "  [bold]1[/bold] read them all\n"
             "  [bold]2[/bold] read only the newest ones (you choose how many)\n"
             f"  [bold]3[/bold] stop here and use the {read:,} already read"
         )
         if self.assume_yes:
             self.console.print("Reading them all (--yes).")
-            return self.scan_limit
+            return limit
         if self.ask is None:
-            raise ScanNotConfirmedError(
-                f"{total:,} items in {self.year} need a confirmation, and there is no terminal "
-                "to answer. Run again with --yes, or limit the read with --scan-limit."
-            )
+            raise ScanNotConfirmedError(refuse)
         choice = self.ask("Choice", "1")
         if choice == "2":
             n = self.ask("How many of the newest items?", "1000")
@@ -863,7 +907,89 @@ class Collector:
                 return max(read, 1000)
         if choice == "3":
             return read
-        return self.scan_limit
+        return limit
+
+    async def read_ranged(
+        self,
+        extra: str,
+        total: int,
+        *,
+        label: str,
+        headline: str,
+        purpose: str,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        embed: tuple[str, ...] = ("owningCollection",),
+        limit: int | None = None,
+        extra_per_page: int = 0,
+    ) -> list[ScannedItem]:
+        """
+        Every item matching ``extra`` deposited in [start, end) (default: the year), newest
+        first, in date ranges of at most WINDOW_MAX items so no page goes deep. Asks before
+        reading more than confirm_above items. Answers are saved for reruns.
+        """
+        limit = total if limit is None else min(total, limit)
+        if not limit:
+            return []
+        ranges = await self.date_ranges(total, extra=extra, start=start, end=end)
+        must_ask = total > self.confirm_above and limit > self.confirm_above
+        items: list[ScannedItem] = []
+        last_print = time.perf_counter()
+        refuse = (
+            f"{headline} Reading them all needs a confirmation, and there is no terminal to "
+            "answer. Run again with --yes."
+        )
+
+        async def ask(read: int, took: float, size: int, timed: int | None = None) -> int:
+            return await self.confirm_read(
+                read,
+                total,
+                took,
+                size,
+                headline=headline,
+                purpose=purpose,
+                refuse=refuse,
+                limit=limit,
+                timed=timed,
+                extra_per_page=extra_per_page,
+            )
+
+        for a, b, n in ranges:
+            if len(items) >= limit:
+                break
+
+            async def first_page(read: int, _total: int, took: float, size: int) -> int:
+                nonlocal limit, must_ask
+                if must_ask:
+                    must_ask = False
+                    limit = min(limit, await ask(len(items) + read, took, size))
+                return limit - len(items)
+
+            self.step = f"reading {label} ({a:%d %b %Y} to {b - timedelta(seconds=1):%d %b %Y})"
+            started = time.perf_counter()
+            found, _ = await self.read_items(
+                accessioned_between(a, b) + extra,
+                limit - len(items),
+                embed=embed,
+                after_first=first_page,
+            )
+            items += found
+            if must_ask and len(items) < limit:  # a short range: ask after it instead
+                pages = max(1, -(-len(found) // PAGE))
+                took = (time.perf_counter() - started) / pages
+                must_ask = False
+                limit = min(limit, await ask(len(items), took, PAGE, timed=len(found)))
+            now = time.perf_counter()
+            if now - last_print > 30 or len(items) >= limit or (a, b, n) == ranges[-1]:
+                last_print = now
+                self.console.print(f"  {label}: {min(len(items), limit):,} of {limit:,}")
+        seen: set[str] = set()
+        unique = []
+        for i in items:
+            if i.uuid not in seen:
+                seen.add(i.uuid)
+                unique.append(i)
+        return unique[:limit]
 
     async def user_scan(self) -> YearScan | None:
         """
@@ -876,6 +1002,12 @@ class Collector:
         if self._scan_skipped is not None:
             return None
         total = await self.count(self.in_year)
+        if self.saved_year_complete():
+            self.console.print(
+                f"The repository's {self.year} items were read by an earlier run: they give "
+                "approvals, the depositor ranking and this account's own items."
+            )
+            return await self.year_scan()
         if self.scan_for_users or total <= self.user_scan_limit:
             return await self.year_scan()
         self._scan_skipped = total
@@ -1019,9 +1151,13 @@ class Collector:
         if light:
             user.deposited = await self.count(mine)
         else:
-            items, user.deposited = await self.read_items(
-                mine, USER_ITEM_CAP, label=f"items {email} deposited in {self.year}"
-            )
+            items, user.deposited = await self.user_items(uid, email, scan)
+            if len(items) < user.deposited:
+                user.items_read = len(items)
+                user.notes.append(
+                    f"Collections and the oldest work are based on the {len(items):,} most "
+                    f"recent of your {user.deposited:,} deposits in {self.year}."
+                )
             user.monthly_deposited = await self.monthly(
                 items, user.deposited, f" AND submitter_authority:{uid}"
             )
@@ -1078,9 +1214,23 @@ class Collector:
             self.step = f"reading usage statistics for {email}"
             user.usage_status = await self.usage_status()
             if user.usage_status == AVAILABLE:
-                titles, total = await self.ids_and_titles(
-                    f"submitter_authority:{uid}", self.usage_item_cap
-                )
+                total = user.items_all_time
+                if total and len(items) >= total:  # every item they have is from this year
+                    titles = {i.uuid: i.title for i in items}
+                else:
+                    covered = await self.read_ranged(
+                        f" AND submitter_authority:{uid}",
+                        total,
+                        label=f"items of {email}, for usage",
+                        headline=f"{email} has {total:,} items in the repository.",
+                        purpose="Views and downloads are looked up for each of them.",
+                        start=EPOCH,
+                        end=datetime.now(UTC) + timedelta(days=1),
+                        embed=(),
+                        limit=self.usage_item_cap,
+                        extra_per_page=USAGE_REQUESTS_PER_PAGE,
+                    )
+                    titles = {i.uuid: i.title for i in covered}
                 user.usage = await self.cua.items(list(titles), titles)
                 if user.usage is not None:
                     user.usage.items_covered = len(titles) if len(titles) < total else None
@@ -1089,9 +1239,49 @@ class Collector:
             user.usage_detail = self.cua.detail
         return user
 
+    async def user_items(
+        self, uid: str, email: str, scan: YearScan | None
+    ) -> tuple[list[ScannedItem], int]:
+        """
+        This account's items deposited in the year, and how many there are. Taken from the
+        year's items when those were read (no requests), if the numbers match the server's;
+        otherwise read in date ranges, asking first when there are many.
+        """
+        mine = f"submitter_authority:{uid} AND {self.in_year}"
+        total = await self.count(mine)
+        if scan is not None and not scan.capped:
+            own = [i for i in scan.items if i.submitter == email]
+            if len(own) == total:
+                self.console.print(
+                    f"This account's {total:,} items deposited in {self.year}: taken from the "
+                    "repository's items already read, so no requests are needed."
+                )
+                return own, total
+            self.console.print(
+                f"This account's items: the year's items name {len(own):,} with this email as "
+                f"submitter, the server counts {total:,}; reading them from the server instead."
+            )
+        if not total:
+            return [], 0
+        pages = -(-total // PAGE)
+        self.console.print(
+            f"This account's {total:,} items deposited in {self.year}: reading them takes about "
+            f"{pages} request{'s' if pages != 1 else ''}…"
+        )
+        items = await self.read_ranged(
+            f" AND submitter_authority:{uid}",
+            total,
+            label=f"items {email} deposited in {self.year}",
+            headline=f"{email} deposited {total:,} items in {self.year}.",
+            purpose="Reading them all gives this person's collections and oldest work.",
+        )
+        return items, total
+
     def _inprogress_ref(self, obj: dict, label: str) -> ItemRef:
         item = (obj.get("_embedded") or {}).get("item") or {}
-        modified = str(obj.get("lastModified") or "")[:10]
+        # The submission's own lastModified is the time of the request on some versions;
+        # the item's is the real last change.
+        modified = str(item.get("lastModified") or "")[:10]
         note = f"{label}, last changed {modified}" if modified else label
         kind = "workspaceitems" if obj.get("type") == "workspaceitem" else "workflowitems"
         url = f"{self.ui_url}/{kind}/{obj['id']}/edit" if obj.get("id") is not None else None

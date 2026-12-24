@@ -408,10 +408,14 @@ def user_lead(u: UserYear, repo_name: str) -> str:
     return f"Hi {first}! Here is your {u.year} in {repo_name}."
 
 
+NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"]
+
+
 def hints_lead(count: int, next_year: int) -> str:
     if count == 1:
         return f"One thing worth picking up as {next_year} starts."
-    return f"A few things that would make {next_year} even better."
+    number = NUMBER_WORDS[count] if count < len(NUMBER_WORDS) else f"{count:,}"
+    return f"{number} things worth picking up as {next_year} starts."
 
 
 def user_all_good(u: UserYear) -> str:
@@ -466,6 +470,12 @@ def usage_story(usage: Usage, year: int, now: datetime | None = None) -> str | N
             f"Usage spiked in {s.peak}, which brought {s.peak_share * 100:.0f}% of the year's "
             "views and downloads."
         )
+    lead = next(i for i, c in enumerate(combined) if c)
+    if lead:
+        # Nothing before this month: the items may be newer, or recording started then. A
+        # first-half/second-half comparison would only measure that gap.
+        busiest = f", with {s.peak} the busiest month" if s.peak and s.peak != MONTHS[lead] else ""
+        return f"Views and downloads were recorded from {MONTHS[lead]} onwards{busiest}."
     if s.second_half_change is not None and s.second_half_change >= 10:
         return (
             "Readers kept coming: the second half of the year saw "
@@ -476,10 +486,38 @@ def usage_story(usage: Usage, year: int, now: datetime | None = None) -> str | N
     return None
 
 
+def usage_drop(usage: Usage, year: int, now: datetime | None = None) -> str | None:
+    """
+    A sentence for a sudden, lasting drop in views and downloads (a month below half of the
+    three before it, and every later complete month too), or None. After a major DSpace
+    upgrade, better bot filtering often causes exactly this.
+    """
+    combined = [v + d for v, d in zip(usage.monthly_views, usage.monthly_downloads, strict=False)]
+    elapsed = months_elapsed(year, now)
+    complete = combined[: elapsed if elapsed == 12 else max(elapsed - 1, 0)]
+    for m in range(3, len(complete) - 1):
+        base = sum(complete[m - 3 : m]) / 3
+        if base > 0 and all(c < base / 2 for c in complete[m:]):
+            return (
+                f"Usage dropped sharply from {MONTHS[m]}. If this coincides with the go-live of "
+                "a major DSpace upgrade, improved bot filtering is likely at least part of the "
+                "cause. If you have concerns about the integrity of your usage statistics, "
+                "please file a ticket with Atmire support."
+            )
+    return None
+
+
+def competition_ranks(refs: list[ItemRef]) -> list[int]:
+    """1, 2, 2, 4 style ranks by count: equal counts share a rank."""
+    return [1 + sum(1 for o in refs if o.count > r.count) for r in refs]
+
+
 def usage_facts(usage: Usage, year: int, now: datetime | None = None) -> list[str]:
     facts: list[str] = []
     pace = every(usage.downloads, year, now)
-    if pace and steady(usage.monthly_downloads, year, now):
+    starts_late = not usage.monthly_downloads[0] and not usage.monthly_views[0]
+    # A late start would spread the count over months without data: no pace then.
+    if pace and not starts_late and steady(usage.monthly_downloads, year, now):
         facts.append(f"{plural(usage.downloads, 'download')}: on average {pace}.")
     return facts
 

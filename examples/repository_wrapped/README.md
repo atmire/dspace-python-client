@@ -109,8 +109,8 @@ the script.
 > **Personal data.** Reports name people and show their activity: the hall of fame lists
 > names and email addresses, user reports show one person's work. Share a user's report with
 > that user; the repository report is meant for the repository team. The saved progress in
-> `wrapped-reports/.cache/` also holds titles and email addresses: delete it when you are
-> done.
+> `wrapped-reports/.cache/` also holds titles and email addresses. Each run offers to delete
+> what is older than 24 hours; delete the folder yourself when you are done.
 
 ## Run it
 
@@ -132,6 +132,8 @@ logging in it may ask two more things:
 - **Read all of the year's items?**: only when the year has more than 1,000 new items. It
   shows an estimate of the time it will take, from how fast the server answered the first
   page, and offers: read them all, read only the newest N, or stop with what was read.
+  User reports ask the same before reading more than 1,000 of one person's items (their
+  deposits of the year, or all their items for the usage figures).
 
 Everything can also be given on the command line, for scripted runs:
 
@@ -175,7 +177,9 @@ One report for the whole repository: `2026-wrapped-<host>.pdf`.
   authors of the year.
 - **Readers and reach** (with Atmire's usage module, see
   [below](#views-and-downloads-atmire-content-and-usage-analysis)): views and downloads,
-  most viewed items, most downloaded file, where visitors came from.
+  the most viewed item and the runners-up (ranks 2 to 4), the most downloaded file, where
+  visitors came from. A sudden, lasting drop in usage gets a note: after a major DSpace
+  upgrade, better bot filtering is often part of the cause.
 - **Hall of fame**: the top N people (`--top`, 10 by default) who deposited and approved the
   most, with their drafts and open workflow tasks.
 - **Make next year even better**: new items without files, embargoes to plan, workspace
@@ -278,9 +282,17 @@ one shared throttle (`polite.py`), and the limits below cannot be switched off.
   ignores everything saved and asks again (and saves the new answers). Only logins, the
   administrator check and the version check are never saved. For up to 24 hours a rerun
   therefore shows drafts and review tasks as they were at the first run.
-- **It asks before a long read.** Above 1,000 new items (`--confirm-above`) it shows an
-  estimate and asks first. Without a terminal, it stops instead of starting a long read,
-  unless `--yes` is given.
+- **Old saved data is cleaned up.** At the start of a run, the script checks
+  `wrapped-reports/.cache/` (a hidden folder) for saved data older than 24 hours, which no
+  run uses any more. If there is any, it says how much and asks to delete it (`--yes`
+  deletes without asking). Files with only old data are deleted; files that also hold
+  recent answers keep those and lose only the old ones.
+- **It asks before a long read.** Above 1,000 items (`--confirm-above`), whether the
+  year's or one person's, it shows an estimate and asks first. Without a terminal, it stops
+  instead of starting a long read, unless `--yes` is given.
+- **User reports reuse the year.** When the year's items were read (by this run, or by a
+  repository report in the last 24 hours), a person's deposits are taken from them with no
+  requests, after one count to check the numbers match.
 - **Counts, not lists.** Totals come from search counts and facets, not from reading items;
   a person's usage is asked for 50 items per request.
 
@@ -309,7 +321,7 @@ runs Atmire's Content and Usage Analysis (CUA) module**, which has year-scoped R
 
 | Module check | What the report shows |
 |---|---|
-| CUA answers | A "Readers and reach" page: views and downloads per month, most viewed items, most downloaded file, where visitors came from, marked "Powered by the Atmire Usage Analysis bundle". |
+| CUA answers | A "Readers and reach" page: views and downloads per month, the most viewed item and the runners-up, the most downloaded file, where visitors came from, marked "Powered by the Atmire Usage Analysis bundle". |
 | Not installed (404) | A page explaining that the report could have been much richer with the module. |
 | No permission (401/403) or an error | The same page, saying the figures did not come through and why. |
 
@@ -324,8 +336,9 @@ Notes:
   the group in `atmire-cua.statistics.permissions.group`).
 - A repository report sends about ten usage requests, most of them year-long queries on
   the statistics index, which can take a few seconds each on a large one.
-- For a person, their items are passed to CUA 50 ids per request, for at most
-  `--usage-item-cap` items (default 1000, newest first). The report says when it is capped.
+- For a person, all their items are passed to CUA, 50 ids per request (about 4 requests per
+  100 items, asked first above 1,000 items). `--usage-item-cap` sets a limit (newest
+  first); the report then says how many items the figures cover.
 - Checked against CUA 5.1.5 for DSpace 7.6 and 9.0, which have the same API.
 
 ## Options
@@ -339,13 +352,13 @@ Notes:
 | `--top` | 10 | repository mode: how many people in the hall of fame |
 | `--persons` | asked, else `exclude` | `exclude` or `include` Person profiles |
 | `--yes` | off | do not ask before a long read (unattended runs) |
-| `--confirm-above` | 1000 | above this many new items in the year, estimate the time and ask before reading them all |
+| `--confirm-above` | 1000 | above this many items (the year's, or one person's), estimate the time and ask before reading them all |
 | `--full-scan` | off | user reports: always read the whole year, for approval counts and the depositor ranking |
 | `--scan-limit` | 20000 | read at most this many of the year's new items |
 | `--fresh` | off | ignore everything saved and ask the server again |
 | `--hint-limit` | 10 | max items listed per "next year" suggestion |
 | `--access-scan` | 500 | DSpace 7 only: how many items with files are checked one by one for embargoes (DSpace 8 and later count them with one search) |
-| `--usage-item-cap` | 1000 | user reports with CUA: usage is looked up for at most this many of the person's items |
+| `--usage-item-cap` | all | user reports with CUA: look up usage for at most this many of the person's items |
 | `--request-timeout` | 120 s | how long to wait for one answer; pages shrink after a timeout |
 | `--min-delay` / `--initial-delay` / `--max-delay` | 2 / 2 / 15 s | pacing; never below 2 s |
 | `--out` | `wrapped-reports` | where reports (and saved progress) go |

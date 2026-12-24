@@ -16,6 +16,7 @@ from dspace_client import promo
 
 from .insights import (
     Hint,
+    competition_ranks,
     deposits_story,
     fmt,
     full_text_share,
@@ -30,6 +31,7 @@ from .insights import (
     repo_persona,
     thanks_text,
     tied,
+    usage_drop,
     usage_facts,
     usage_hook,
     usage_story,
@@ -117,6 +119,7 @@ ol.top{list-style:none;counter-reset:r;padding:0;margin:0}
 ol.top li{counter-increment:r;display:flex;gap:4mm;align-items:baseline;padding:2mm 0;
           border-bottom:1px solid #eee;break-inside:avoid}
 ol.top li:before{content:counter(r);font-weight:700;color:var(--blue);width:6mm;flex:none;font-size:12pt}
+ol.top li[data-rank]:before{content:attr(data-rank)}
 ol.top .t{flex:1}
 ol.top .t small{display:block;color:#8a8682;font-size:8.5pt}
 ol.top .c{font-weight:600;color:var(--navy);white-space:nowrap}
@@ -251,15 +254,19 @@ def link(ref: ItemRef, limit: int | None = None) -> str:
     return f'<a href="{e(ref.url)}"{full}>{title}</a>' if ref.url else title
 
 
-def top_list(refs: list[ItemRef], unit: str, *, note_as_sub: bool = False) -> str:
-    """unit is singular ("view"); it is pluralised per row."""
+def top_list(
+    refs: list[ItemRef], unit: str, *, note_as_sub: bool = False, ranks: list[int] | None = None
+) -> str:
+    """unit is singular ("view"); it is pluralised per row. ranks: the number shown per row
+    (default 1, 2, 3, ...)."""
     if not refs:
         return '<p class="m">Nothing to show yet.</p>'
     rows = []
-    for r in refs:
+    for n, r in enumerate(refs):
         sub = f"<small>{e(shorten(r.note, FILE_NAME))}</small>" if (note_as_sub and r.note) else ""
+        rank = f' data-rank="{ranks[n]}"' if ranks else ""
         rows.append(
-            f'<li><span class="t">{link(r, LIST_TITLE)}{sub}</span><span class="c">{e(plural(r.count, unit))}</span></li>'
+            f'<li{rank}><span class="t">{link(r, LIST_TITLE)}{sub}</span><span class="c">{e(plural(r.count, unit))}</span></li>'
         )
     return f'<ol class="top">{"".join(rows)}</ol>'
 
@@ -365,10 +372,14 @@ def audience_page(label: str, logo: str, heading: str, usage: Usage, year: int, 
             f'<div class="m">{e(shorten(f.note or "", FILE_NAME))}</div>'
             f'<div class="big">{e(plural(f.count, "download"))}</div></div>'
         )
+    # #1 is the card above: the list shows the runners-up, numbered by rank (ties share one).
+    ranks = competition_ranks(usage.top_items)
+    runners = usage.top_items[1:4]
+    runners_heading = "Also among the most viewed" if 1 in ranks[1:4] else "Runners-up"
     lists = columns(
         [
-            ("<h3>Most viewed items</h3>" + top_list(usage.top_items[:3], "view"))
-            if len(usage.top_items) > 1
+            (f"<h3>{runners_heading}</h3>" + top_list(runners, "view", ranks=ranks[1:4]))
+            if runners
             else "",
             (
                 "<h3>Most visitors came from</h3>"
@@ -380,7 +391,10 @@ def audience_page(label: str, logo: str, heading: str, usage: Usage, year: int, 
         ]
     )
     facts = usage_facts(usage, year)
-    pace = f'<p class="caption">{e(facts[0])}</p>' if facts else ""
+    drop = usage_drop(usage, year)
+    if drop:
+        facts = [drop]  # an "on average" pace across a drop like that would mislead
+    pace = "".join(f'<p class="caption">{e(f)}</p>' for f in facts)
     covered = (
         f'<p class="method">Usage of your {fmt(usage.items_covered)} most recent items.</p>'
         if usage.items_covered
@@ -501,8 +515,8 @@ def render_user(u: UserYear, *, repo_name: str, notes: list[str]) -> str:
         cards.append(
             stat(
                 u.items_all_time,
-                word(u.items_all_time, "item") + " in the repository",
-                "all deposited by you",
+                "your " + word(u.items_all_time, "item") + " in the repository",
+                "all years",
             )
         )
     stats = f'<div class="stats">{"".join(cards)}</div>' if cards else ""
@@ -518,7 +532,13 @@ def render_user(u: UserYear, *, repo_name: str, notes: list[str]) -> str:
     if u.deposited:
         blocks = [
             (
-                "<h3>Where your deposits went</h3>" + top_list(u.collections, "new item")
+                "<h3>Where your deposits went</h3>"
+                + (
+                    f'<p class="caption">Your {fmt(u.items_read)} most recent deposits</p>'
+                    if u.items_read
+                    else ""
+                )
+                + top_list(u.collections, "new item")
                 if u.collections
                 else ""
             ),

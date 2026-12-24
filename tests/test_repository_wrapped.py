@@ -20,7 +20,7 @@ if str(_EXAMPLES) not in sys.path:
 
 from repository_wrapped import cua as cua_mod
 from repository_wrapped import polite
-from repository_wrapped.answers import SavedAnswers
+from repository_wrapped.answers import SavedAnswers, find_expired, remove_expired
 from repository_wrapped.collect import (
     Collector,
     ScanNotConfirmedError,
@@ -43,6 +43,7 @@ from repository_wrapped.insights import (
     thanks_text,
     tied,
     topic_fact,
+    usage_drop,
     usage_hook,
     usage_story,
     user_hints,
@@ -453,7 +454,8 @@ def test_peak_month_needs_a_clear_winner():
 
 def test_leads_and_thanks_follow_the_data():
     assert hints_lead(1, 2027).startswith("One thing")
-    assert hints_lead(3, 2027).startswith("A few things")
+    assert hints_lead(3, 2027) == "Three things worth picking up as 2027 starts."
+    assert hints_lead(12, 2027).startswith("12 things")
     assert "review" not in thanks_text("Repo", 2026, items=True, reviews=False)
     assert thanks_text("Repo", 2026, items=False, reviews=False).startswith(
         "Thank you for being part of Repo"
@@ -1092,3 +1094,175 @@ def test_long_titles_are_shortened_at_a_word_with_the_full_title_kept():
     assert shorten("Short title", 55) == "Short title"
     html = link(ItemRef(U1, title, "https://ui/items/x"), 55)
     assert f'title="{title}"' in html and short in html
+
+
+def test_expired_saved_data_is_found_and_only_old_parts_removed(tmp_path):
+    now = 1_800_000_000.0
+    day = 24 * 3600
+    old_items = tmp_path / "a-2026-items.json"
+    old_items.write_text(json.dumps({"year": 2026, "saved": now - day - 60, "items": {}}))
+    new_items = tmp_path / "b-2026-items.json"
+    new_items.write_text(json.dumps({"year": 2026, "saved": now - 60, "items": {}}))
+    mixed = tmp_path / "b-2026-answers.jsonl"
+    mixed.write_text(
+        json.dumps({"k": "old", "t": now - day - 60, "value": 1})
+        + "\n"
+        + json.dumps({"k": "new", "t": now - 60, "value": 2})
+        + "\n"
+    )
+    all_old = tmp_path / "a-2026-answers.jsonl"
+    all_old.write_text(json.dumps({"k": "x", "t": now - 2 * day, "value": 1}) + "\n")
+
+    found = find_expired(tmp_path, now=now)
+    assert sorted(p.name for p in found.files) == ["a-2026-answers.jsonl", "a-2026-items.json"]
+    assert found.trims == {mixed: 1}
+    assert "2 files and 1 older answer" in found.describe()
+
+    remove_expired(found, now=now)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "b-2026-answers.jsonl",
+        "b-2026-items.json",
+    ]
+    assert [json.loads(line)["k"] for line in mixed.read_text().splitlines()] == ["new"]
+    assert not find_expired(tmp_path, now=now)
+
+
+def test_no_cache_folder_means_nothing_to_clean(tmp_path):
+    assert not find_expired(tmp_path / ".cache")
+
+
+# ---------------------------------------------------------------- 2026-12-24 changes
+
+
+def _jane_scan(n: int, total: int | None = None) -> YearScan:
+    items = [parse_item(_item(f"{i:08d}" + U1[8:], provenance=[SUBMITTED]), 2026) for i in range(n)]
+    return YearScan(items, total if total is not None else n)
+
+
+@pytest.mark.asyncio
+async def test_user_items_come_from_the_year_already_read():
+    collector, client = _collector([httpx.Response(200, json=_search_json([], total=3))])
+    items, total = await collector.user_items(U1, "jane@x.org", _jane_scan(3))
+    assert (len(items), total) == (3, 3)
+    assert client._request.await_count == 1  # the count only: no item pages
+    printed = " ".join(str(c.args[0]) for c in collector.console.print.call_args_list if c.args)
+    assert "no requests are needed" in printed
+
+
+@pytest.mark.asyncio
+async def test_user_items_are_read_when_the_year_list_does_not_match():
+    collector, fake = _fake_collector(_spread(3))
+    items, total = await collector.user_items(U1, "jane@x.org", _jane_scan(2))
+    assert (len(items), total) == (3, 3)
+    assert fake.item_pages == 1
+
+
+@pytest.mark.asyncio
+async def test_more_than_2000_user_items_are_all_read_in_short_ranges():
+    collector, fake = _fake_collector(_spread(2500))
+    collector.assume_yes = True
+    items, total = await collector.user_items(U1, "jane@x.org", None)
+    assert (len(items), total) == (2500, 2500)
+    assert fake.deepest < 1000  # no deep pages
+
+
+@pytest.mark.asyncio
+async def test_a_long_user_read_can_be_limited_to_the_newest_n():
+    collector, _ = _fake_collector(_spread(2500))
+    answers = iter(["2", "250"])
+    collector.ask = lambda *_: next(answers)
+    items, total = await collector.user_items(U1, "jane@x.org", None)
+    assert (len(items), total) == (250, 2500)
+
+
+@pytest.mark.asyncio
+async def test_a_user_report_reuses_a_whole_saved_year_even_when_it_is_large(tmp_path):
+    cache = tmp_path / "items.json"
+    first, _ = _fake_collector(_spread(3500))
+    first.assume_yes, first.cache_path = True, cache
+    await first.year_scan()
+    again, fake = _fake_collector(_spread(3500))
+    again.cache_path = cache
+    assert again.saved_year_complete()
+    scan = await again.user_scan()
+    assert scan is not None and len(scan.items) == 3500
+    assert fake.item_pages == 0
+
+
+def test_draft_dates_come_from_the_item_not_the_request_time():
+    collector, _ = _collector([])
+    ref = collector._inprogress_ref(
+        {
+            "id": 7,
+            "type": "workspaceitem",
+            "lastModified": "2026-12-24T10:23:32.190+00:00",
+            "_embedded": {"item": {"uuid": U1, "name": "Old draft",
+                                   "lastModified": "2019-08-29T09:06:12.300+00:00"}},
+        },
+        "draft",
+    )  # fmt: skip
+    assert ref.note == "draft, last changed 2019-08-29"
+
+
+def _usage_with_top(counts: list[int]) -> Usage:
+    names = ["Alpha", "Bravo", "Charlie", "Delta"]
+    u = Usage(views=sum(counts), downloads=0)
+    u.monthly_views = [10] * 12
+    u.top_items = [
+        ItemRef(f"{i}" * 8 + U1[8:], names[i], f"https://r/items/{i}", count=c)
+        for i, c in enumerate(counts)
+    ]
+    return u
+
+
+def test_runners_up_start_at_two_and_the_top_item_is_shown_once():
+    u = _user(deposited=5)
+    u.usage, u.usage_status = _usage_with_top([30, 20, 10, 5]), cua_mod.AVAILABLE
+    html = render_user(u, repo_name="Repo", notes=[])
+    assert "Runners-up" in html and "Most viewed items" not in html
+    assert [f'data-rank="{n}"' in html for n in (2, 3, 4)] == [True, True, True]
+    assert html.count(">Alpha<") == 1  # the card only
+
+
+def test_a_tie_at_the_top_shares_rank_one():
+    u = _user(deposited=5)
+    u.usage, u.usage_status = _usage_with_top([30, 30, 10]), cua_mod.AVAILABLE
+    html = render_user(u, repo_name="Repo", notes=[])
+    assert "Also among the most viewed" in html and 'data-rank="1"' in html
+    assert 'data-rank="3"' in html
+
+
+def test_usage_that_starts_mid_year_is_not_called_growth():
+    u = Usage(views=100, downloads=100)
+    u.monthly_views = [0] * 5 + [20] * 7
+    u.monthly_downloads = [0] * 5 + [10, 5, 5, 5, 5, 5, 25]
+    story = usage_story(u, 2026, now=datetime(2027, 1, 5, tzinfo=UTC))
+    assert story is not None and "recorded from June onwards" in story
+    assert "second half" not in story
+
+
+def test_a_lasting_drop_in_usage_gets_the_upgrade_note():
+    u = Usage(views=1, downloads=1)
+    u.monthly_views = [1000, 900, 1100, 1000, 950, 1000, 200, 150, 180, 160, 170, 150]
+    u.monthly_downloads = [0] * 12
+    note = usage_drop(u, 2026, now=datetime(2027, 1, 5, tzinfo=UTC))
+    assert note is not None and "from July" in note and "Atmire support" in note
+    u.monthly_views = [1000] * 12
+    assert usage_drop(u, 2026, now=datetime(2027, 1, 5, tzinfo=UTC)) is None
+    # A low current (unfinished) month is not a drop.
+    u.monthly_views = [1000] * 11 + [10]
+    assert usage_drop(u, 2026, now=datetime(2026, 12, 3, tzinfo=UTC)) is None
+
+
+def test_all_time_card_says_these_are_your_items():
+    u = _user(deposited=5, items_all_time=24938)
+    html = render_user(u, repo_name="Repo", notes=[])
+    assert "your items in the repository" in html and "all deposited by you" not in html
+
+
+def test_partly_read_deposits_are_labelled_on_the_collections_list():
+    u = _user(deposited=2500, items_read=250)
+    u.monthly_deposited = [200] * 12
+    u.collections, u.collections_total = [ItemRef(U2, "Theses", "https://r/c", count=200)], 1
+    html = render_user(u, repo_name="Repo", notes=[])
+    assert "Your 250 most recent deposits" in html

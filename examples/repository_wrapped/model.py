@@ -47,6 +47,7 @@ class UserYear:
     topics: list[tuple[str, int]] = field(default_factory=list)  # subject facet of deposits
     oldest: ItemRef | None = None  # oldest work (by dc.date.issued) deposited this year
     items_all_time: int = 0
+    items_read: int | None = None  # set when only the newest N of the year's deposits were read
     approvals: int | None = None  # submissions approved in the year; None: not scanned
     depositor_rank: int | None = None  # 1 = most items deposited in the year
     depositors_in_year: int = 0

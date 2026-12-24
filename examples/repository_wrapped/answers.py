@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -130,3 +131,99 @@ class SavedAnswers:
             f"{self.reused:,} answers reused from an earlier run (the oldest {age} old); "
             "use --fresh to ask the server again."
         )
+
+
+# ------------------------------------------------------------- expired saved data
+
+
+@dataclass
+class Expired:
+    """Saved data older than CACHE_HOURS in the cache folder: no longer used by any run."""
+
+    files: list[Path] = field(default_factory=list)  # nothing recent inside: delete the file
+    trims: dict[Path, int] = field(default_factory=dict)  # answers files: old lines to drop
+    size: int = 0  # bytes that would be freed
+
+    def __bool__(self) -> bool:
+        return bool(self.files or self.trims)
+
+    def describe(self) -> str:
+        parts = []
+        if self.files:
+            parts.append(f"{len(self.files)} file{'s' if len(self.files) != 1 else ''}")
+        if self.trims:
+            lines = sum(self.trims.values())
+            parts.append(f"{lines:,} older answer{'s' if lines != 1 else ''} in other files")
+        mb = self.size / 1_000_000
+        return " and ".join(parts) + (f" ({mb:.1f} MB)" if mb >= 0.1 else "")
+
+
+def _saved_at(path: Path) -> float | None:
+    """When an items file was last saved (None if unreadable)."""
+    try:
+        return float(json.loads(path.read_text(encoding="utf-8")).get("saved", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+
+
+def find_expired(cache_dir: Path, now: float | None = None) -> Expired:
+    """
+    Whole files whose content is all older than 24 hours, and the old lines of answers
+    files that also hold recent answers (only those lines go; recent answers stay).
+    """
+    now = time.time() if now is None else now
+    limit = CACHE_HOURS * 3600
+    found = Expired()
+    if not cache_dir.is_dir():
+        return found
+    for path in sorted(cache_dir.iterdir()):
+        if not path.is_file():
+            continue
+        size = path.stat().st_size
+        if path.suffix == ".jsonl":
+            old = old_bytes = total = 0
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                total += 1
+                try:
+                    fresh = now - float(json.loads(line)["t"]) <= limit
+                except (ValueError, KeyError, TypeError):
+                    fresh = False
+                if not fresh:
+                    old += 1
+                    old_bytes += len(line.encode("utf-8")) + 1
+            if old and old == total:
+                found.files.append(path)
+                found.size += size
+            elif old:
+                found.trims[path] = old
+                found.size += old_bytes
+        elif path.suffix == ".json":
+            saved = _saved_at(path)
+            if saved is None or now - saved > limit:
+                found.files.append(path)
+                found.size += size
+        elif now - path.stat().st_mtime > limit:  # leftovers such as an interrupted .tmp
+            found.files.append(path)
+            found.size += size
+    return found
+
+
+def remove_expired(found: Expired, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    for path in found.files:
+        path.unlink(missing_ok=True)
+    for path in found.trims:
+        keep = []
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                if now - float(json.loads(line)["t"]) <= CACHE_HOURS * 3600:
+                    keep.append(line + "\n")
+            except (ValueError, KeyError, TypeError):
+                continue
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text("".join(keep), encoding="utf-8")
+        tmp.replace(path)

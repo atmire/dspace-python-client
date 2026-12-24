@@ -8,6 +8,7 @@ Changed and Fixed under each date, following
 
 ## Contents
 
+- [2026-12-24: Repository Wrapped, complete user reports](#2026-12-24-repository-wrapped-complete-user-reports)
 - [2026-12-23: Repository Wrapped example](#2026-12-23-repository-wrapped-example)
 - [2026-10-03: PDF accessibility audit example](#2026-10-03-pdf-accessibility-audit-example)
 - [2026-09-13: Access load test example](#2026-09-13-access-load-test-example)
@@ -18,6 +19,37 @@ Changed and Fixed under each date, following
 - [2026-03-31: MegaSpace and MiniSpace](#2026-03-31-megaspace-and-minispace)
 - [2026-03-20: Session refresh and auth diagnostics](#2026-03-20-session-refresh-and-auth-diagnostics)
 - [2025-10-30: First version of the client](#2025-10-30-first-version-of-the-client)
+
+## 2026-12-24: Repository Wrapped, complete user reports
+
+### Added
+
+- **Usage page**: the most viewed item is shown once, as the card; the list below is now
+  "Runners-up", ranked 2 to 4 (equal counts share a rank).
+- **Usage drop note**: a sudden, lasting drop in views and downloads gets a note that,
+  after a major DSpace upgrade, improved bot filtering is likely part of the cause, with a
+  pointer to Atmire support.
+- **Old saved data is cleaned up**: each run offers to delete saved data older than 24
+  hours (whole files when everything in them is old, otherwise only the old answers).
+
+### Changed
+
+- **User reports cover all of a person's items**: no more cap of 2,000 deposits or 1,000
+  items for usage. Long reads go in date ranges and are asked for first above 1,000 items
+  (read all, the newest N, or stop); the report says when only the newest N were used.
+- **User reports reuse the year's items**: after a repository report (within 24 hours), a
+  person's deposits are taken from the saved year with no requests.
+- Console lines say what saved data is reused for.
+- The "Make next year even better" subtitle counts the suggestions instead of repeating the
+  heading; the all-time card reads "your items in the repository, all years".
+
+### Fixed
+
+- Draft dates showed the time of the request (what DSpace returns for a workspace item);
+  they now show the item's own last change.
+- Usage that only starts part-way through the year (newer items, or recording started then)
+  is no longer reported as growth between the two halves of the year, and gets no
+  "on average" pace.
 
 ## 2026-12-23: Repository Wrapped example
 

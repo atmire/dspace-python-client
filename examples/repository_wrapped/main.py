@@ -47,7 +47,7 @@ if __package__ in (None, ""):  # run as a plain script: make the package importa
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     __package__ = "examples.repository_wrapped"
 
-from .answers import SavedAnswers
+from .answers import SavedAnswers, find_expired, remove_expired
 from .collect import Collector, ScanNotConfirmedError, explain, is_timeout
 from .polite import MIN_GAP, PoliteThrottle, ServerBusyError
 from .render import PdfPrinter, render_repository, render_user
@@ -120,8 +120,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--usage-item-cap",
         type=int,
-        default=1000,
-        help="user reports with Atmire CUA: look up usage for at most this many of a person's items",
+        default=None,
+        help="user reports with Atmire CUA: look up usage for at most this many of a person's "
+        "items (default: all of them; asked first when there are more than --confirm-above)",
     )
     p.add_argument(
         "--request-timeout",
@@ -141,8 +142,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--confirm-above",
         type=int,
         default=1000,
-        help="ask before reading all of the year's items when there are more than this many "
-        "(default 1000)",
+        help="ask before a long read (the year's items, or one person's) when there are more "
+        "than this many items (default 1000)",
     )
     p.add_argument(
         "--fresh",
@@ -321,7 +322,35 @@ def report_failure(
         )
 
 
+def clean_expired(args: argparse.Namespace) -> None:
+    """
+    Offer to delete saved data older than 24 hours: no run uses it any more, and it holds
+    names, email addresses and titles in a hidden folder that is easy to forget.
+    """
+    cache_dir = args.out / ".cache"
+    found = find_expired(cache_dir)
+    if not found:
+        return
+    console.print(
+        f"Saved data from earlier runs in {cache_dir} is older than 24 hours: "
+        f"{found.describe()}. It is no longer used, and holds names and email addresses."
+    )
+    if args.yes:
+        answer = "y"
+    elif sys.stdin.isatty():
+        answer = ask("Delete it now? (y/n)", "y")
+    else:
+        console.print("  Kept (no terminal to ask). Run with --yes to delete it.")
+        return
+    if answer.strip().lower().startswith("y"):
+        remove_expired(found)
+        console.print("  Deleted. Saved data from the last 24 hours is kept.")
+    else:
+        console.print("  Kept.")
+
+
 async def run(args: argparse.Namespace) -> int:
+    clean_expired(args)
     resolve_inputs(args)
     if args.min_delay < MIN_GAP or args.initial_delay < MIN_GAP:
         console.print(
@@ -415,7 +444,7 @@ async def run(args: argparse.Namespace) -> int:
                     summary.append({"email": email, "status": "no such account"})
                     continue
                 user = await collector.user_year(eperson)
-                notes = collector.scan_notes()
+                notes = collector.scan_notes() + user.notes
                 record_persons(user, collector)
                 stem = f"{args.year}-wrapped-{slug(email)}"
                 html_path = write_outputs(
