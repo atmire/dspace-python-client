@@ -121,8 +121,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--usage-item-cap",
         type=int,
         default=None,
-        help="user reports with Atmire CUA: look up usage for at most this many of a person's "
-        "items (default: all of them; asked first when there are more than --confirm-above)",
+        help="user reports with Atmire CUA: look up usage for at most this many of the "
+        "items a person deposited in the year, newest first (default: all of them)",
     )
     p.add_argument(
         "--request-timeout",

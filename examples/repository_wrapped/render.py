@@ -303,12 +303,13 @@ def hook_page(label: str, logo: str, heading: str, status: str | None, detail: s
               year: int, *, personal: bool) -> str:  # fmt: skip
     """No usage figures: say plainly what this page would have shown, and how to get it."""
     title, text = usage_hook(status, detail, year, personal=personal)
-    who = "your" if personal else "the repository's"
+    who = "your new" if personal else "the repository's"
     tiles = [
         ("Views and downloads", f"How often {who} items were read in {year}, month by month"),
         (
             "Greatest hits",
-            f"{'Your' if personal else 'The'} most viewed items and most downloaded files",
+            f"{'Your' if personal else 'The'} most viewed {'new ' if personal else ''}items and most "
+            "downloaded files",
         ),
         ("Readers' countries", "Where in the world the readers came from"),
     ]
@@ -316,29 +317,33 @@ def hook_page(label: str, logo: str, heading: str, status: str | None, detail: s
         f'<div class="slot"><div class="k">{e(k)}</div><div class="q">?</div><p>{e(t)}</p></div>'
         for k, t in tiles
     )
+    slots = f'<div class="slots">{tiles_html}</div>'
+    if personal and status == "available":  # nothing is missing: there was no usage to show
+        slots = ""
     return (
         f'<section class="page">{strip(label, logo)}<h2>{e(heading)}</h2>'
         '<div class="hook"><div class="k">Atmire Content and Usage Analysis</div>'
         f"<h3>{e(title)}</h3><p>{e(text)}</p>"
         f'<a href="{promo._ATMIRE_URL}">www.atmire.com</a></div>'
-        f'<div class="slots">{tiles_html}</div></section>'
+        f"{slots}</section>"
     )
 
 
 def audience_page(label: str, logo: str, heading: str, usage: Usage, year: int, *,
                   personal: bool) -> str:  # fmt: skip
     cards = []
-    # A person's usage is this year's, of everything they deposited (or the newest N).
-    scope = (
-        f"in {year}, across your {fmt(usage.items_covered)} most recent items"
+    # A person's usage covers what they deposited in the year (or the newest N of that).
+    newest = (
+        f"your {fmt(usage.items_covered)} most recent {word(usage.items_covered, 'deposit')}"
         if usage.items_covered
-        else f"in {year}, across all your items"
+        else ""
     )
+    scope = f"in {year}, for {newest or 'what you deposited that year'}"
     if usage.views:
         cards.append(
             stat(
                 usage.views,
-                word(usage.views, "view") + (" of your items" if personal else ""),
+                word(usage.views, "view") + (" of your new items" if personal else ""),
                 scope if personal else "",
             )
         )
@@ -346,7 +351,7 @@ def audience_page(label: str, logo: str, heading: str, usage: Usage, year: int, 
         cards.append(
             stat(
                 usage.downloads,
-                word(usage.downloads, "download") + (" of your files" if personal else ""),
+                word(usage.downloads, "download") + (" of your new files" if personal else ""),
                 scope if personal else "",
             )
         )
@@ -402,13 +407,16 @@ def audience_page(label: str, logo: str, heading: str, usage: Usage, year: int, 
         ]
     )
     facts = usage_facts(usage, year)
+    # Interest in new items fades by itself: for a person a drop needs no explanation, and
+    # no "on average" pace either.
     drop = usage_drop(usage, year)
     if drop:
-        facts = [drop]  # an "on average" pace across a drop like that would mislead
+        # An "on average" pace across a drop like that would mislead.
+        facts = [] if personal else [drop]
     pace = "".join(f'<p class="caption">{e(f)}</p>' for f in facts)
     covered = (
-        f'<p class="method">Usage of your {fmt(usage.items_covered)} most recent items.</p>'
-        if usage.items_covered
+        f'<p class="method">These figures cover only {newest or f"the items you deposited in {year}"}.</p>'
+        if personal
         else ""
     )
     return (
@@ -586,15 +594,19 @@ def render_user(u: UserYear, *, repo_name: str, notes: list[str]) -> str:
         cover(u.year, u.name, repo_name, logo)
         + page1
         + page2
-        + usage_section(
-            label,
-            logo,
-            "Your readers",
-            u.usage,
-            u.usage_status,
-            u.usage_detail,
-            u.year,
-            personal=True,
+        + (
+            usage_section(
+                label,
+                logo,
+                "Your readers",
+                u.usage,
+                u.usage_status,
+                u.usage_detail,
+                u.year,
+                personal=True,
+            )
+            if u.deposited  # usage covers the year's deposits: without any, nothing to show
+            else ""
         )
         + page3
         + closing(

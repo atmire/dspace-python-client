@@ -132,8 +132,8 @@ logging in it may ask two more things:
 - **Read all of the year's items?**: only when the year has more than 1,000 new items. It
   shows an estimate of the time it will take, from how fast the server answered the first
   page, and offers: read them all, read only the newest N, or stop with what was read.
-  User reports ask the same before reading more than 1,000 of one person's items (their
-  deposits of the year, or all their items for the usage figures).
+  User reports ask the same before reading more than 1,000 items one person deposited in
+  the year.
 
 Everything can also be given on the command line, for scripted runs:
 
@@ -192,7 +192,10 @@ One report for one person: `2026-wrapped-<email>.pdf`.
 - Items they deposited in the year (and how they rank among depositors), submissions they
   approved, their deposits per month, the collections they went into, their topics, the
   oldest work they deposited, and a personality.
-- **Your readers**, with the usage module: views and downloads of their items.
+- **Your readers**, with the usage module: views and downloads, in the year, of the items
+  they deposited that year. Earlier deposits are not included, so the number of requests
+  stays reasonable for someone with many years of submissions. Without deposits in the
+  year, this page is left out.
 - **Make next year even better**:
   - up to 10 of their items with **no files, or files under embargo**, asking: "any
     opportunity to make the content of these items more openly available?";
@@ -336,8 +339,8 @@ Notes:
   the group in `atmire-cua.statistics.permissions.group`).
 - A repository report sends about ten usage requests, most of them year-long queries on
   the statistics index, which can take a few seconds each on a large one.
-- For a person, all their items are passed to CUA, 50 ids per request (about 4 requests per
-  100 items, asked first above 1,000 items). `--usage-item-cap` sets a limit (newest
+- For a person, only the items they deposited in the year are passed to CUA, 50 ids per
+  request (about 4 requests per 100 items). `--usage-item-cap` sets a limit (newest
   first); the report then says how many items the figures cover.
 - Checked against CUA 5.1.5 for DSpace 7.6 and 9.0, which have the same API.
 
@@ -358,7 +361,7 @@ Notes:
 | `--fresh` | off | ignore everything saved and ask the server again |
 | `--hint-limit` | 10 | max items listed per "next year" suggestion |
 | `--access-scan` | 500 | DSpace 7 only: how many items with files are checked one by one for embargoes (DSpace 8 and later count them with one search) |
-| `--usage-item-cap` | all | user reports with CUA: look up usage for at most this many of the person's items |
+| `--usage-item-cap` | all | user reports with CUA: look up usage for at most this many of the items the person deposited in the year |
 | `--request-timeout` | 120 s | how long to wait for one answer; pages shrink after a timeout |
 | `--min-delay` / `--initial-delay` / `--max-delay` | 2 / 2 / 15 s | pacing; never below 2 s |
 | `--out` | `wrapped-reports` | where reports (and saved progress) go |

@@ -152,7 +152,8 @@ def user_persona(u: UserYear) -> tuple[str, str]:
     if u.usage and u.usage.downloads >= 500:
         return (
             "The Crowd Pleaser",
-            f"Your files were downloaded {fmt(u.usage.downloads)} times in {u.year}.",
+            f"The files you deposited in {u.year} were downloaded {fmt(u.usage.downloads)} times "
+            "that year.",
         )
     if u.deposited >= 50:
         return (
@@ -534,7 +535,7 @@ def usage_hook(
     (title, text) for the page shown when there is no usage data: a clear pointer to what
     the report would have shown with Atmire's Content and Usage Analysis module.
     """
-    your = "your" if personal else "the repository's"
+    your = "your new" if personal else "the repository's"  # a person: the year's deposits
     if status in (None, "not_installed"):
         return (
             "This report could have been much richer",
@@ -542,6 +543,12 @@ def usage_hook(
             f"{your} items were read in {year}: views and downloads month by month, the "
             "greatest hits, and the countries the readers came from. Ask Atmire about adding "
             "it, and next year's Wrapped tells the full story.",
+        )
+    if status == "available" and personal:  # quite normal for items added late in the year
+        return (
+            "No views or downloads recorded yet",
+            f"Atmire's Content and Usage Analysis module holds no views or downloads in {year} "
+            "of the items you deposited that year.",
         )
     if status == "available":  # installed and reachable, but nothing recorded for the year
         return (

@@ -599,7 +599,7 @@ def test_tied_most_viewed_is_not_called_most_viewed() -> None:
         (None, "This report could have been much richer"),
         ("no_access", "Usage figures did not come through"),
         ("error", "Usage figures did not come through"),
-        ("available", "Usage figures did not come through"),
+        ("available", "No views or downloads recorded yet"),
     ],
 )
 def test_usage_hook_names_the_module_and_the_reason(status: str | None, title: str) -> None:
@@ -1222,10 +1222,12 @@ def test_runners_up_start_at_two_and_the_top_item_is_shown_once():
     assert "Runners-up" in html and "Most viewed items" not in html
     assert [f'data-rank="{n}"' in html for n in (2, 3, 4)] == [True, True, True]
     assert html.count(">Alpha<") == 1  # the card only
-    assert "in 2026, across all your items" in html
+    assert "in 2026, for what you deposited that year" in html
+    assert "cover only the items you deposited in 2026" in html
     u.usage.items_covered = 1000
     capped = render_user(u, repo_name="Repo", notes=[])
-    assert "across your 1,000 most recent items" in capped and "across all" not in capped
+    assert "for your 1,000 most recent deposits" in capped
+    assert "what you deposited that year" not in capped
 
 
 def test_a_tie_at_the_top_shares_rank_one():
@@ -1270,3 +1272,57 @@ def test_partly_read_deposits_are_labelled_on_the_collections_list():
     u.collections, u.collections_total = [ItemRef(U2, "Theses", "https://r/c", count=200)], 1
     html = render_user(u, repo_name="Repo", notes=[])
     assert "Your 250 most recent deposits" in html
+
+
+@pytest.mark.asyncio
+async def test_person_usage_covers_only_the_deposits_of_the_year():
+    collector, _ = _fake_collector(_spread(3))
+    collector.cua.status = cua_mod.AVAILABLE
+    collector.cua.items = AsyncMock(side_effect=lambda *_: Usage(views=5))
+    collector.user_scan = AsyncMock(return_value=None)
+    collector.count = AsyncMock(return_value=25_000)  # everything they ever deposited
+    year_items = _jane_scan(3).items
+    collector.user_items = AsyncMock(return_value=(year_items, 3))
+    collector.monthly = AsyncMock(return_value=[0] * 12)
+    collector.facet = AsyncMock(return_value=[])
+    collector.rest_page = AsyncMock(return_value=([], 0))
+    collector.openness = AsyncMock(return_value=([], 0, None))
+    collector.read_ranged = AsyncMock()
+    jane = {"uuid": U1, "email": "jane@x.org"}
+
+    user = await collector.user_year(jane)
+    assert collector.cua.items.await_args.args[0] == [i.uuid for i in year_items]
+    collector.read_ranged.assert_not_called()
+    assert user.items_all_time == 25_000 and user.usage.items_covered is None
+
+    collector.usage_item_cap = 2
+    capped = await collector.user_year(jane)
+    assert len(collector.cua.items.await_args.args[0]) == 2 and capped.usage.items_covered == 2
+
+    collector.cua.items.reset_mock()
+    collector.user_items = AsyncMock(return_value=([], 0))
+    nothing = await collector.user_year(jane)
+    collector.cua.items.assert_not_called()
+    assert nothing.usage is None and nothing.usage_status == cua_mod.AVAILABLE
+
+
+def test_readers_page_is_left_out_without_deposits_in_the_year():
+    u = _user(items_all_time=25_000)
+    u.usage_status = cua_mod.AVAILABLE
+    assert "Your readers" not in render_user(u, repo_name="Repo", notes=[])
+
+
+def test_new_deposits_without_usage_are_not_called_a_failure():
+    u = _user(deposited=2)
+    u.usage, u.usage_status = Usage(), cua_mod.AVAILABLE
+    html = render_user(u, repo_name="Repo", notes=[])
+    assert "No views or downloads recorded yet" in html
+    assert "did not come through" not in html and 'class="slots"' not in html
+
+
+def test_fading_interest_in_new_items_is_not_blamed_on_an_upgrade():
+    u = _user(deposited=5)
+    u.usage, u.usage_status = _usage_with_top([30, 20]), cua_mod.AVAILABLE
+    u.usage.monthly_views = [1000] * 6 + [100] * 6
+    assert usage_drop(u.usage, 2026, now=datetime(2027, 1, 5, tzinfo=UTC))
+    assert "bot filtering" not in render_user(u, repo_name="Repo", notes=[])

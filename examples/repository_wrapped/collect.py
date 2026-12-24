@@ -41,7 +41,7 @@ from dspace_client import DSpaceClient
 from dspace_client.exceptions import DSpaceAPIError
 
 from .answers import SavedAnswers, answer_key
-from .cua import AVAILABLE, ERROR, Cua
+from .cua import AVAILABLE, ERROR, ID_CHUNK, Cua
 from .model import ItemRef, RepositoryYear, UserYear
 from .polite import MAX_PER_MINUTE, MIN_GAP
 
@@ -61,8 +61,6 @@ RETRY_WAITS = (2, 10, 30, 60)
 CACHE_HOURS = 24
 #: Usage look-ups per 100 items of a person (2 tables, ID_CHUNK = 50 ids per request).
 USAGE_REQUESTS_PER_PAGE = 4
-#: Start of "all time" for date ranges over a person's items.
-EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 SUBMITTED = re.compile(
     r"Submitted by (?P<name>.+?) \((?P<email>[^()\s]+@[^()\s]+)\) on (?P<date>\d{4}-\d{2}-\d{2})"
 )
@@ -616,16 +614,14 @@ class Collector:
         self,
         total: int,
         extra: str = "",
-        start: datetime | None = None,
-        end: datetime | None = None,
     ) -> list[tuple[datetime, datetime, int]]:
         """
-        Split the year (or [start, end)) into date ranges of at most WINDOW_MAX items, newest
+        Split the year into date ranges of at most WINDOW_MAX items, newest
         first, using cheap count queries (no item is read twice, no page goes deep).
         ``extra`` narrows every count (e.g. " AND submitter_authority:...").
         """
-        start = start or datetime(self.year, 1, 1, tzinfo=UTC)
-        end = end or datetime(self.year + 1, 1, 1, tzinfo=UTC)
+        start = datetime(self.year, 1, 1, tzinfo=UTC)
+        end = datetime(self.year + 1, 1, 1, tzinfo=UTC)
         out: list[tuple[datetime, datetime, int]] = []
         todo = [(start, end, total)]  # a stack: the newest range is popped first
         while todo:
@@ -917,22 +913,18 @@ class Collector:
         label: str,
         headline: str,
         purpose: str,
-        start: datetime | None = None,
-        end: datetime | None = None,
-        embed: tuple[str, ...] = ("owningCollection",),
-        limit: int | None = None,
         extra_per_page: int = 0,
     ) -> list[ScannedItem]:
         """
-        Every item matching ``extra`` deposited in [start, end) (default: the year), newest
-        first, in date ranges of at most WINDOW_MAX items so no page goes deep. Asks before
-        reading more than confirm_above items. Answers are saved for reruns.
+        Every item matching ``extra`` deposited in the year, newest first, in date ranges of
+        at most WINDOW_MAX items so no page goes deep. Asks before reading more than
+        confirm_above items. Answers are saved for reruns.
         """
-        limit = total if limit is None else min(total, limit)
+        limit = total
         if not limit:
             return []
-        ranges = await self.date_ranges(total, extra=extra, start=start, end=end)
-        must_ask = total > self.confirm_above and limit > self.confirm_above
+        ranges = await self.date_ranges(total, extra=extra)
+        must_ask = total > self.confirm_above
         items: list[ScannedItem] = []
         last_print = time.perf_counter()
         refuse = (
@@ -970,7 +962,7 @@ class Collector:
             found, _ = await self.read_items(
                 accessioned_between(a, b) + extra,
                 limit - len(items),
-                embed=embed,
+                embed=("owningCollection",),
                 after_first=first_page,
             )
             items += found
@@ -1151,7 +1143,10 @@ class Collector:
         if light:
             user.deposited = await self.count(mine)
         else:
-            items, user.deposited = await self.user_items(uid, email, scan)
+            user.usage_status = await self.usage_status()
+            items, user.deposited = await self.user_items(
+                uid, email, scan, usage=user.usage_status == AVAILABLE
+            )
             if len(items) < user.deposited:
                 user.items_read = len(items)
                 user.notes.append(
@@ -1212,40 +1207,33 @@ class Collector:
             user.tasks = user.tasks[: self.list_limit]
             user.openness, user.openness_total, user.openness_scanned = await self.openness(uid)
             self.step = f"reading usage statistics for {email}"
-            user.usage_status = await self.usage_status()
-            if user.usage_status == AVAILABLE:
-                total = user.items_all_time
-                if total and len(items) >= total:  # every item they have is from this year
-                    titles = {i.uuid: i.title for i in items}
-                else:
-                    covered = await self.read_ranged(
-                        f" AND submitter_authority:{uid}",
-                        total,
-                        label=f"items of {email}, for usage",
-                        headline=f"{email} has {total:,} items in the repository.",
-                        purpose="Views and downloads are looked up for each of them.",
-                        start=EPOCH,
-                        end=datetime.now(UTC) + timedelta(days=1),
-                        embed=(),
-                        limit=self.usage_item_cap,
-                        extra_per_page=USAGE_REQUESTS_PER_PAGE,
-                    )
-                    titles = {i.uuid: i.title for i in covered}
+            if user.usage_status == AVAILABLE and items:
+                # Only the year's deposits: someone with decades of submissions would
+                # otherwise need thousands of requests.
+                titles = {i.uuid: i.title for i in items[: self.usage_item_cap]}
+                requests = 2 * -(-len(titles) // ID_CHUNK)
+                minutes = requests / MAX_PER_MINUTE
+                self.console.print(
+                    f"Looking up views and downloads of the items deposited in {self.year} "
+                    f"({len(titles):,}): {requests:,} requests"
+                    + (f", at least {minutes:.0f} minutes." if minutes >= 2 else ".")
+                )
                 user.usage = await self.cua.items(list(titles), titles)
                 if user.usage is not None:
-                    user.usage.items_covered = len(titles) if len(titles) < total else None
+                    user.usage.items_covered = len(titles) if len(titles) < user.deposited else None
                 else:
                     user.usage_status = ERROR
             user.usage_detail = self.cua.detail
         return user
 
     async def user_items(
-        self, uid: str, email: str, scan: YearScan | None
+        self, uid: str, email: str, scan: YearScan | None, *, usage: bool = False
     ) -> tuple[list[ScannedItem], int]:
         """
         This account's items deposited in the year, and how many there are. Taken from the
         year's items when those were read (no requests), if the numbers match the server's;
-        otherwise read in date ranges, asking first when there are many.
+        otherwise read in date ranges, asking first when there are many. ``usage``: views and
+        downloads are looked up afterwards, so the time estimate includes that.
         """
         mine = f"submitter_authority:{uid} AND {self.in_year}"
         total = await self.count(mine)
@@ -1273,7 +1261,9 @@ class Collector:
             total,
             label=f"items {email} deposited in {self.year}",
             headline=f"{email} deposited {total:,} items in {self.year}.",
-            purpose="Reading them all gives this person's collections and oldest work.",
+            purpose="Reading them all gives this person's collections and oldest work"
+            + (", and the views and downloads of each item." if usage else "."),
+            extra_per_page=USAGE_REQUESTS_PER_PAGE if usage and not self.usage_item_cap else 0,
         )
         return items, total
 

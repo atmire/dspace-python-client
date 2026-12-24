@@ -27,7 +27,7 @@ class Usage:
     countries: list[tuple[str, int]] = field(default_factory=list)  # ISO code, hits; sorted
     top_items: list[ItemRef] = field(default_factory=list)
     top_files: list[ItemRef] = field(default_factory=list)
-    items_covered: int | None = None  # person: how many of their items were looked up
+    items_covered: int | None = None  # person: set when only the newest N deposits were looked up
 
     @property
     def any(self) -> bool:

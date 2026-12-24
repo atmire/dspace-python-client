@@ -34,14 +34,17 @@ Changed and Fixed under each date, following
 
 ### Changed
 
-- **User reports cover all of a person's items**: no more cap of 2,000 deposits or 1,000
-  items for usage. Long reads go in date ranges and are asked for first above 1,000 items
+- **Usage in user reports covers the year's deposits only**: views and downloads are looked
+  up for the items the person deposited in the wrapped year, no longer for everything they
+  ever deposited, which took a huge number of requests for people with many years of
+  submissions. The readers page says so, and is left out without deposits in the year.
+- **User reports cover all of a person's deposits of the year**: no more cap of 2,000. Long reads go in date ranges and are asked for first above 1,000 items
   (read all, the newest N, or stop); the report says when only the newest N were used.
 - **User reports reuse the year's items**: after a repository report (within 24 hours), a
   person's deposits are taken from the saved year with no requests.
 - Console lines say what saved data is reused for.
-- A person's usage cards say what they cover: "in 2026, across all your items" (every item
-  they ever deposited, not only this year's), or the newest N when limited.
+- A person's usage cards say what they cover: "in 2026, for what you deposited that year",
+  or the newest N deposits when limited.
 - The "Make next year even better" subtitle counts the suggestions instead of repeating the
   heading; the all-time card reads "your items in the repository, all years".
 
