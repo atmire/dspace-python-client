@@ -328,15 +328,26 @@ def hook_page(label: str, logo: str, heading: str, status: str | None, detail: s
 def audience_page(label: str, logo: str, heading: str, usage: Usage, year: int, *,
                   personal: bool) -> str:  # fmt: skip
     cards = []
+    # A person's usage is this year's, of everything they deposited (or the newest N).
+    scope = (
+        f"in {year}, across your {fmt(usage.items_covered)} most recent items"
+        if usage.items_covered
+        else f"in {year}, across all your items"
+    )
     if usage.views:
         cards.append(
-            stat(usage.views, word(usage.views, "view") + (" of your items" if personal else ""))
+            stat(
+                usage.views,
+                word(usage.views, "view") + (" of your items" if personal else ""),
+                scope if personal else "",
+            )
         )
     if usage.downloads:
         cards.append(
             stat(
                 usage.downloads,
                 word(usage.downloads, "download") + (" of your files" if personal else ""),
+                scope if personal else "",
             )
         )
     if usage.countries:

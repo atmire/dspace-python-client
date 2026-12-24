@@ -1222,6 +1222,10 @@ def test_runners_up_start_at_two_and_the_top_item_is_shown_once():
     assert "Runners-up" in html and "Most viewed items" not in html
     assert [f'data-rank="{n}"' in html for n in (2, 3, 4)] == [True, True, True]
     assert html.count(">Alpha<") == 1  # the card only
+    assert "in 2026, across all your items" in html
+    u.usage.items_covered = 1000
+    capped = render_user(u, repo_name="Repo", notes=[])
+    assert "across your 1,000 most recent items" in capped and "across all" not in capped
 
 
 def test_a_tie_at_the_top_shares_rank_one():

@@ -40,6 +40,8 @@ Changed and Fixed under each date, following
 - **User reports reuse the year's items**: after a repository report (within 24 hours), a
   person's deposits are taken from the saved year with no requests.
 - Console lines say what saved data is reused for.
+- A person's usage cards say what they cover: "in 2026, across all your items" (every item
+  they ever deposited, not only this year's), or the newest N when limited.
 - The "Make next year even better" subtitle counts the suggestions instead of repeating the
   heading; the all-time card reads "your items in the repository, all years".
 
