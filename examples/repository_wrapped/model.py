@@ -61,7 +61,7 @@ class UserYear:
     openness_total: int | None = None  # a lower bound when openness_scanned is set
     openness_scanned: int | None = None  # set when only the newest N items were checked
     usage: Usage | None = None
-    usage_status: str | None = None  # available / not_installed / no_access / error
+    usage_status: str | None = None  # available / not_installed / not_enabled / no_access / error
     usage_detail: str | None = None
     notes: list[str] = field(default_factory=list)
     #: Person profiles (dspace.entity.type = Person): "left out" or "included", and how many.
@@ -95,7 +95,7 @@ class RepositoryYear:
     review_backlog: int = 0
     scanned: int = 0  # new items read in full (provenance, collection, access status)
     usage: Usage | None = None
-    usage_status: str | None = None  # available / not_installed / no_access / error
+    usage_status: str | None = None  # available / not_installed / not_enabled / no_access / error
     usage_detail: str | None = None
     notes: list[str] = field(default_factory=list)
     #: Person profiles (dspace.entity.type = Person): "left out" or "included", and how many.

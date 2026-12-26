@@ -319,13 +319,21 @@ long run does not end half-way with HTTP 401.
 
 Standard DSpace has no REST endpoint that gives usage for one year: `/api/statistics/usagereports`
 only returns all-time totals, one object at a time. So usage is added **only when the repository
-runs Atmire's Content and Usage Analysis (CUA) module**, which has year-scoped REST tables
-(`/api/statistics/usagestatisticstables`). This is detected automatically with one request:
+has the Atmire Usage Analysis bundle enabled** (Content and Usage Analysis, CUA), which has
+year-scoped REST tables (`/api/statistics/usagestatisticstables`). This is detected
+automatically with three requests.
+
+To determine whether the bundle is enabled, the check also asks, without logging in, which
+standalone reports the repository shows its visitors
+(`/api/statistics/statlets/search/object?position=standAloneSite` for the Site). With the bundle
+there are several; without it there are none. If that cannot be determined, the console says so
+and the report tries the figures anyway.
 
 | Module check | What the report shows |
 |---|---|
-| CUA answers | A "Readers and reach" page: views and downloads per month, the most viewed item and the runners-up, the most downloaded file, where visitors came from, marked "Powered by the Atmire Usage Analysis bundle". |
+| The bundle is enabled | A "Readers and reach" page: views and downloads per month, the most viewed item and the runners-up, the most downloaded file, where visitors came from, marked "Powered by the Atmire Usage Analysis bundle". |
 | Not installed (404) | A page explaining that the report could have been much richer with the module. |
+| The bundle is not enabled | The same page, saying the bundle is not enabled. No usage figures are requested. |
 | No permission (401/403) or an error | The same page, saying the figures did not come through and why. |
 
 Known robots and internal traffic are left out of the figures. Some automated traffic can

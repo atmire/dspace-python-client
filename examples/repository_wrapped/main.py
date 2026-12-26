@@ -399,6 +399,7 @@ async def run(args: argparse.Namespace) -> int:
             or (args.mode == "users-file" and len(read_emails(args.emails_file)) >= 3),
             keep_session=lambda force: refresh(auth, client, args.user, password, force),
             exclude_persons=args.persons != "include",
+            pace=throttle.install,
         )
         persons = await collector.count_persons()  # one count; also shown in the report
         if persons and args.persons is None and sys.stdin.isatty():

@@ -544,23 +544,30 @@ def usage_hook(
             "greatest hits, and the countries the readers came from. Ask Atmire about adding "
             "it, and next year's Wrapped tells the full story.",
         )
+    if status == "not_enabled":
+        return (
+            "This report could have been much richer",
+            "The Atmire Usage Analysis bundle is not enabled for this repository. With the "
+            f"bundle, this page would show how {your} items were read in {year}: views and "
+            "downloads month by month, the most viewed items, and the countries the readers "
+            "came from. Contact Atmire to learn more about the Usage Analysis bundle.",
+        )
     if status == "available" and personal:  # quite normal for items added late in the year
         return (
             "No views or downloads recorded yet",
             f"Atmire's Content and Usage Analysis module holds no views or downloads in {year} "
             "of the items you deposited that year.",
         )
-    if status == "available":  # installed and reachable, but nothing recorded for the year
+    if status == "available":  # reachable, but nothing recorded for the year
         return (
             "Usage figures did not come through",
-            f"Atmire's Content and Usage Analysis module is installed, but it holds no views or "
-            f"downloads of {your} items for {year}. Atmire support can check that usage is "
-            "being recorded, so next year's Wrapped tells the full story.",
+            f"No views or downloads were found for this repository in {year}. Atmire support "
+            "can check that usage is being recorded, so next year's Wrapped tells the full "
+            "story.",
         )
     reason = f" ({detail})" if detail else ""
     return (
         "Usage figures did not come through",
-        f"Atmire's Content and Usage Analysis module is installed, but its figures could not "
-        f"be read for this report{reason}. Atmire support can help get them flowing, so next "
-        "year's Wrapped tells the full story.",
+        f"The Atmire Usage Analysis figures could not be retrieved{reason}. Atmire support can "
+        "help get them flowing, so next year's Wrapped tells the full story.",
     )

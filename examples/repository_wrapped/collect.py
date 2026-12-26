@@ -15,7 +15,7 @@ Everything comes from endpoints a site administrator can call on DSpace 7.6, 8 a
   and the workspace/workflow/task endpoints.
 
 Usage (views, downloads, countries) only comes in when Atmire's Content and Usage Analysis
-module is installed (see cua.py): standard DSpace's REST statistics endpoints only give
+module is enabled (see cua.py): standard DSpace's REST statistics endpoints only give
 all-time totals per object, not a year.
 
 Every request is paced by :class:`.polite.PoliteThrottle` and runs one at a time.
@@ -253,8 +253,11 @@ class Collector:
         exclude_persons: bool = True,
         answers: SavedAnswers | None = None,
         fresh: bool = False,
+        pace: Callable[[httpx.AsyncClient], None] | None = None,
     ) -> None:
         self.client = client
+        #: Puts an extra connection under the run's throttle; without it, none is opened.
+        self.pace = pace
         #: Every read of earlier runs (24 h), so a rerun only asks for what it lacks.
         self.answers = answers if answers is not None else SavedAnswers(None)
         #: --fresh: ignore saved progress (but save this run's, for the next one).
@@ -293,6 +296,7 @@ class Collector:
             item_url=self.item_url,
             describe_file=self.describe_file,
             person_ids=self.person_ids if exclude_persons else None,
+            public_request=self._public_get if pace else None,
         )
 
     @property
@@ -316,10 +320,43 @@ class Collector:
         self.last_request = f"GET {endpoint}"
         return await self._send(endpoint, params, "search_items")
 
+    async def _public_get(self, endpoint: str, params: dict[str, Any]) -> Any:
+        """One paced GET as an anonymous visitor, saved apart from the logged-in answers."""
+        key = "public:" + answer_key(endpoint, params)
+        if self.answers.has(key):
+            self._tell_reuse()
+            return self.answers.get(key)
+        assert self.pace is not None
+        self.last_request = f"GET {endpoint} (without login)"
+        url = f"{self.client.base_url}/server/api/{endpoint}"
+        headers = {
+            "User-Agent": self.client._http.headers.get("User-Agent", "dspace-python-client")
+        }
+        try:
+            async with httpx.AsyncClient(timeout=self.client.timeout, headers=headers) as visitor:
+                self.pace(visitor)
+                response = await visitor.get(url, params=params)
+        except httpx.RequestError as exc:
+            raise DSpaceAPIError(f"GET {url} failed: {exc}") from exc
+        if response.status_code != 200:
+            error = DSpaceAPIError(
+                f"GET {url} failed with status {response.status_code}",
+                status_code=response.status_code,
+            )
+            self.answers.put_error(key, error)
+            raise error
+        self.answers.put_response(key, response.status_code, response.text)
+        return response
+
     async def usage_status(self) -> str:
         if self.cua.status is None:
             await self.cua.probe()
             self.console.print(f"Usage statistics (Atmire CUA): {self.cua.status}")
+            if self.cua.bundle is None and self.cua.status == AVAILABLE:
+                self.console.print(
+                    "[yellow]  Could not check whether the Usage Analysis bundle is "
+                    "enabled; trying its figures anyway.[/yellow]"
+                )
         return self.cua.status or ERROR
 
     async def describe_file(self, uuid: str, count: int) -> ItemRef | None:

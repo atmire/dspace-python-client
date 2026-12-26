@@ -8,6 +8,7 @@ Changed and Fixed under each date, following
 
 ## Contents
 
+- [2026-12-25: Repository Wrapped, Usage Analysis check](#2026-12-25-repository-wrapped-usage-analysis-check)
 - [2026-12-24: Repository Wrapped, complete user reports](#2026-12-24-repository-wrapped-complete-user-reports)
 - [2026-12-23: Repository Wrapped example](#2026-12-23-repository-wrapped-example)
 - [2026-10-03: PDF accessibility audit example](#2026-10-03-pdf-accessibility-audit-example)
@@ -19,6 +20,13 @@ Changed and Fixed under each date, following
 - [2026-03-31: MegaSpace and MiniSpace](#2026-03-31-megaspace-and-minispace)
 - [2026-03-20: Session refresh and auth diagnostics](#2026-03-20-session-refresh-and-auth-diagnostics)
 - [2025-10-30: First version of the client](#2025-10-30-first-version-of-the-client)
+
+## 2026-12-25: Repository Wrapped, Usage Analysis check
+
+### Fixed
+
+- **Repositories without the Usage Analysis bundle** were reported as having a broken module
+  ("figures did not come through"). The report now says that the bundle is not enabled.
 
 ## 2026-12-24: Repository Wrapped, complete user reports
 

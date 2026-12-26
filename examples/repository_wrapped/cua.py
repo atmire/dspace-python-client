@@ -1,5 +1,5 @@
 """
-Year-scoped usage from Atmire's Content and Usage Analysis (CUA) module, when it is installed.
+Year-scoped usage from Atmire's Content and Usage Analysis (CUA) module, when it is enabled.
 
 Standard DSpace has no REST endpoint for usage in a given year. CUA does:
 ``/api/statistics/usagestatisticstables/search/{dso,date,visitors}``, admin only (or the
@@ -13,7 +13,12 @@ group in ``atmire-cua.statistics.permissions.group``). Checked against CUA 5.1.5
   ``f.date.Year-Month=2026-01 TO 2026-12``, ``f.dso.item=<uuid>||<uuid>...``;
 * ``group.type=date.Year-Month`` with ``group.start``/``group.end`` for month columns.
 
-The response holds ``rowHeaders`` (headerId, headerName), ``columnHeaders`` and
+Whether the Usage Analysis bundle is enabled shows in the reports the repository offers its
+visitors: with the bundle, the Site has a page of standalone reports
+(``statlets/search/object?position=standAloneSite``); without it that list is empty. The check
+asks this as an anonymous visitor.
+
+The response of the tables holds ``rowHeaders`` (headerId, headerName), ``columnHeaders`` and
 ``statisticsRows[rowId].columnValues[columnId]``.
 """
 
@@ -31,12 +36,17 @@ from .model import ItemRef, Usage
 
 CONFIG = "statistics/usagestatisticstablesearchlists/config"
 TABLES = "statistics/usagestatisticstables/search/"
+SITES = "core/sites"
+#: The reports a repository shows its visitors; the UI builds its statistics page from this.
+STATLETS = "statistics/statlets/search/object"
+SITE_REPORTS = "standAloneSite"
 #: Item ids per request when filtering on a person's items (``||``-joined in the URL).
 ID_CHUNK = 50
 MONTH = re.compile(r"(\d{4})-(\d{2})")
 
 AVAILABLE = "available"
 NOT_INSTALLED = "not_installed"
+NOT_ENABLED = "not_enabled"  # the Usage Analysis bundle is not enabled
 NO_ACCESS = "no_access"
 ERROR = "error"
 
@@ -91,7 +101,12 @@ class Cua:
         item_url: Callable[[str], str],
         describe_file: Callable[[str, int], Awaitable[ItemRef | None]],
         person_ids: Callable[[list[str]], Awaitable[set[str]]] | None = None,
+        public_request: Callable[[str, dict[str, Any]], Awaitable[Any]] | None = None,
     ) -> None:
+        #: GET without a login: an administrator might be shown more than visitors are.
+        self._public_request = public_request
+        #: Is the Usage Analysis bundle enabled? None: not checked, or no clear answer.
+        self.bundle: bool | None = None
         #: When set, Person profiles are dropped from the most viewed items and files.
         self.person_ids = person_ids
         self._request = request
@@ -126,7 +141,7 @@ class Cua:
         return data
 
     async def probe(self) -> str:
-        """Is CUA there, and may this account use it? Sets status and detail."""
+        """Is CUA there, enabled, and may this account use it? Sets status and detail."""
         try:
             await self._request(CONFIG, {})
             self.status = AVAILABLE
@@ -142,7 +157,29 @@ class Cua:
             else:
                 self.status = ERROR
                 self.detail = f"the usage statistics answered with HTTP {exc.status_code}"
+        if self.status in (AVAILABLE, NO_ACCESS):
+            self.bundle = await self._bundle_enabled()
+            if self.bundle is False:
+                self.status, self.detail = NOT_ENABLED, None
         return self.status
+
+    async def _bundle_enabled(self) -> bool | None:
+        """
+        Does the Site have standalone reports for visitors? None when that cannot be told:
+        the tables themselves then decide, rather than telling a client with the bundle that
+        it is missing.
+        """
+        if self._public_request is None:
+            return None
+        try:
+            sites = (await self._public_request(SITES, {})).json()
+            uri = sites["_embedded"]["sites"][0]["_links"]["self"]["href"]
+            reports = await self._public_request(
+                STATLETS, {"uri": uri, "position": SITE_REPORTS, "excludePoints": "true"}
+            )
+            return int(reports.json()["page"]["totalElements"]) > 0
+        except (DSpaceAPIError, ValueError, KeyError, IndexError, TypeError):
+            return None
 
     def _fail(self, exc: Exception) -> None:
         self.status = ERROR

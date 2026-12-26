@@ -8,6 +8,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock
 
@@ -518,6 +519,68 @@ async def test_probe_tells_installed_missing_and_forbidden_apart(
     assert request.await_args.args[0] == cua_mod.CONFIG
 
 
+def _public(reports: Any) -> AsyncMock:
+    """The anonymous answers: the Site, then its standalone reports (or an error)."""
+    site = MagicMock()
+    href = "https://r/server/api/core/sites/s1"
+    site.json.return_value = {"_embedded": {"sites": [{"_links": {"self": {"href": href}}}]}}
+    if isinstance(reports, Exception):
+        return AsyncMock(side_effect=[site, reports])
+    answer = MagicMock()
+    answer.json.return_value = reports
+    return AsyncMock(side_effect=[site, answer])
+
+
+@pytest.mark.parametrize(
+    ("reports", "config_error", "expected", "bundle"),
+    [
+        ({"page": {"totalElements": 6}}, None, cua_mod.AVAILABLE, True),
+        ({"page": {"totalElements": 0}}, None, cua_mod.NOT_ENABLED, False),
+        ({"page": {"totalElements": 0}}, 403, cua_mod.NOT_ENABLED, False),
+        ({"page": {"totalElements": 6}}, 403, cua_mod.NO_ACCESS, True),
+        # No clear answer: never claim that the bundle is missing.
+        ({}, None, cua_mod.AVAILABLE, None),
+        (DSpaceAPIError("x", status_code=404), None, cua_mod.AVAILABLE, None),
+        (DSpaceAPIError("x", status_code=503), None, cua_mod.AVAILABLE, None),
+    ],
+)
+async def test_probe_tells_whether_the_bundle_is_enabled(
+    reports: Any, config_error: int | None, expected: str, bundle: bool | None
+) -> None:
+    request = AsyncMock()
+    if config_error:
+        request.side_effect = DSpaceAPIError("x", status_code=config_error)
+    c = _cua(request)
+    c._public_request = _public(reports)
+    assert await c.probe() == expected
+    assert c.bundle is bundle
+    params = c._public_request.await_args.args[1]
+    assert params["uri"] == "https://r/server/api/core/sites/s1"
+    assert params["position"] == "standAloneSite"
+
+
+async def test_bundle_check_is_anonymous_paced_and_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"page": {"totalElements": 0}})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)
+    )
+    client = MagicMock(base_url="https://r", timeout=5)
+    client._http.headers = {"User-Agent": "wrapped-test", "Authorization": "Bearer secret"}
+    pace = MagicMock()
+    collector = Collector(client, year=2026, ui_url="https://r", console=MagicMock(), pace=pace)
+    for _ in range(2):
+        await collector._public_get(cua_mod.STATLETS, {"position": "standAloneSite"})
+    assert len(seen) == 1 and pace.call_count == 1  # the second one came from saved answers
+    assert "Authorization" not in seen[0].headers
+    assert seen[0].headers["User-Agent"] == "wrapped-test"
+
+
 async def test_repository_usage_is_year_scoped_robot_free_and_ranked() -> None:
     responses = [
         _table({"2026-01": ("January", {"any": 10}), "2026-02": ("February", {"any": 30})}),
@@ -596,6 +659,7 @@ def test_tied_most_viewed_is_not_called_most_viewed() -> None:
     ("status", "title"),
     [
         ("not_installed", "This report could have been much richer"),
+        ("not_enabled", "This report could have been much richer"),
         (None, "This report could have been much richer"),
         ("no_access", "Usage figures did not come through"),
         ("error", "Usage figures did not come through"),
@@ -607,9 +671,22 @@ def test_usage_hook_names_the_module_and_the_reason(status: str | None, title: s
         status, "HTTP 500" if status == "error" else None, 2026, personal=True
     )
     assert got_title == title
-    assert "Content and Usage Analysis" in text
+    if status == "not_enabled":
+        assert "The Atmire Usage Analysis bundle is not enabled for this repository." in text
+    elif status in ("no_access", "error"):
+        assert "The Atmire Usage Analysis figures could not be retrieved" in text
+    else:
+        assert "Content and Usage Analysis" in text
+    assert "is installed" not in text
     if status == "error":
         assert "HTTP 500" in text
+
+
+def test_usage_hook_for_a_repository_without_recorded_usage() -> None:
+    title, text = usage_hook("available", None, 2026, personal=False)
+    assert title == "Usage figures did not come through"
+    assert text.startswith("No views or downloads were found for this repository in 2026.")
+    assert "is installed" not in text
 
 
 def test_repository_report_shows_usage_when_cua_delivers() -> None:
